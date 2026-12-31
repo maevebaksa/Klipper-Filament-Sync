@@ -1,5 +1,5 @@
 diff --git a/src/components/dialogs/StartPrintDialog.vue b/src/components/dialogs/StartPrintDialog.vue
-index e7e9a3c..3911d38 100644
+index 8e6cfc3..34de388 100644
 --- a/src/components/dialogs/StartPrintDialog.vue
 +++ b/src/components/dialogs/StartPrintDialog.vue
 @@ -13,6 +13,7 @@
@@ -280,18 +280,16 @@ index 0000000..f118814
 +}
 +</style>
 diff --git a/src/components/mixins/navigation.ts b/src/components/mixins/navigation.ts
-index a74c8af..23fa377 100644
+index 9d69d03..8b9562e 100644
 --- a/src/components/mixins/navigation.ts
 +++ b/src/components/mixins/navigation.ts
-@@ -5,6 +5,7 @@ import { mdiLinkVariant, mdiViewDashboardOutline } from '@mdi/js'
- import BaseMixin from '@/components/mixins/base'
- import { PrinterStateKlipperConfig } from '@/store/printer/types'
- import { GuiNavigationStateEntry } from '@/store/gui/navigation/types'
+@@ -1,4 +1,5 @@
+ import Component from 'vue-class-component'
 +import { calibrationMode } from '@/plugins/axiscopeIdex'
- 
- export interface NaviPoint {
-     type: 'link' | 'route'
-@@ -157,6 +158,7 @@ export default class NavigationMixin extends Mixins(BaseMixin) {
+ import routes, { AppRoute } from '@/routes'
+ import { Mixins, Watch } from 'vue-property-decorator'
+ import { mdiLinkVariant, mdiViewDashboardOutline } from '@mdi/js'
+@@ -201,6 +202,7 @@ export default class NavigationMixin extends Mixins(BaseMixin) {
          else if (route.moonrakerComponent && !this.moonrakerComponents.includes(route.moonrakerComponent)) return false
          else if (route.registeredDirectory && !this.registeredDirectories.includes(route.registeredDirectory))
              return false
@@ -301,7 +299,7 @@ index a74c8af..23fa377 100644
  
 diff --git a/src/components/mixins/toolchanger.ts b/src/components/mixins/toolchanger.ts
 new file mode 100644
-index 0000000..e01992d
+index 0000000..04c645b
 --- /dev/null
 +++ b/src/components/mixins/toolchanger.ts
 @@ -0,0 +1,67 @@
@@ -314,15 +312,15 @@ index 0000000..e01992d
 +        return true
 +    }
 +    get toolchangerStatus(): string {
-+        return this.$store.state.printer.toolchanger?.status
++        return this.$store.state.printer.toolchanger?.status ?? ''
 +    }
 +
 +    get toolchangerTool(): string {
-+        return this.$store.state.printer.toolchanger?.tool
++        return this.$store.state.printer.toolchanger?.tool ?? ''
 +    }
 +
 +    get toolchangerToolNumber(): number {
-+        return this.$store.state.printer.toolchanger?.tool_number
++        return this.$store.state.printer.toolchanger?.tool_number ?? -1
 +    }
 +
 +    get toolchangerToolNumbers(): number[] {
@@ -364,17 +362,17 @@ index 0000000..e01992d
 +    }
 +
 +    get toolMapping(): number[] {
-+        return this.$store.state.printer.save_variables?.variables?.tool_map
++        const mapping = this.$store.state.printer.save_variables?.variables?.tool_map
++        return Array.isArray(mapping) ? mapping.map(Number) : []
 +    }
 +
 +    doSend(gcode: string) {
-+        this.$store.dispatch('server/addEvent', { message: gcode, type: 'command' })
-+        this.$socket.emit('printer.gcode.script', { script: gcode })
++        void this.$store.dispatch('printer/sendGcode', gcode)
 +    }
 +}
 diff --git a/src/components/panels/IdexCalibrationPanel.vue b/src/components/panels/IdexCalibrationPanel.vue
 new file mode 100644
-index 0000000..d891aa4
+index 0000000..5084e79
 --- /dev/null
 +++ b/src/components/panels/IdexCalibrationPanel.vue
 @@ -0,0 +1,398 @@
@@ -593,7 +591,7 @@ index 0000000..d891aa4
 +    }
 +
 +    set cameraName(name: string) {
-+        this.$store.dispatch('gui/setCurrentWebcam', { page: 'axiscope-idex', value: name })
++        this.$store.dispatch('gui/saveSetting', { name: 'view.webcam.currentCam.axiscope-idex', value: name })
 +    }
 +
 +    get camera(): GuiWebcamStateWebcam | undefined {
@@ -666,12 +664,12 @@ index 0000000..d891aa4
 +        const id = ++this.request
 +        this.loaded = false
 +        try {
-+            const result = await this.$socket.emitAndWait('printer.objects.query', {
++            const result = await this.$socket.request('printer.objects.query', {
 +                objects: { axiscope_idex: null, toolhead: null },
 +            })
 +            if (this.request !== id || !this.klipperReadyForGui) return
 +            if (!result?.status?.axiscope_idex || !result.status.toolhead) throw new Error(this.label('Missing'))
-+            await this.$store.dispatch('printer/getData', result)
++            await this.$store.dispatch('printer/updateStatus', result.status)
 +            if (this.request === id && this.klipperReadyForGui) this.loaded = true
 +        } catch (e) {
 +            if (this.request === id) this.error = this.message(e)
@@ -690,7 +688,7 @@ index 0000000..d891aa4
 +        this.error = ''
 +        try {
 +            this.$store.dispatch('server/addEvent', { message: script, type: 'command' })
-+            await this.$socket.emitAndWait('printer.gcode.script', { script })
++            await this.$socket.request('printer.gcode.script', { script })
 +        } catch (e) {
 +            if (this.request === id) this.error = this.message(e)
 +        } finally {
@@ -778,7 +776,7 @@ index 0000000..d891aa4
 +</style>
 diff --git a/src/components/panels/ToolCalibrationPanel.vue b/src/components/panels/ToolCalibrationPanel.vue
 new file mode 100644
-index 0000000..6b2fa41
+index 0000000..88bf1ac
 --- /dev/null
 +++ b/src/components/panels/ToolCalibrationPanel.vue
 @@ -0,0 +1,333 @@
@@ -976,7 +974,7 @@ index 0000000..6b2fa41
 +    }
 +
 +    set currentCameraName(name: string) {
-+        this.$store.dispatch('gui/setCurrentWebcam', { page: 'toolcalibration', value: name })
++        this.$store.dispatch('gui/saveSetting', { name: 'view.webcam.currentCam.toolcalibration', value: name })
 +    }
 +
 +    get canCalibrate(): boolean {
@@ -1053,11 +1051,11 @@ index 0000000..6b2fa41
 +        const request = ++this.statusRequest
 +        this.statusLoaded = false
 +        try {
-+            const result = await this.$socket.emitAndWait('printer.objects.query', {
++            const result = await this.$socket.request('printer.objects.query', {
 +                objects: { axiscope: null, toolhead: null, toolchanger: null, bed_mesh: null },
 +            })
 +            if (request !== this.statusRequest || !this.klipperReadyForGui) return
-+            await this.$store.dispatch('printer/getData', result)
++            await this.$store.dispatch('printer/updateStatus', result.status)
 +            this.statusLoaded = true
 +        } catch (error) {
 +            if (request !== this.statusRequest) return
@@ -1069,7 +1067,7 @@ index 0000000..6b2fa41
 +
 +    rememberCamera(name: string): void {
 +        this.currentCameraName = name
-+        this.$store.dispatch('gui/setCurrentWebcam', { page: 'toolcalibration-reference', value: name })
++        this.$store.dispatch('gui/saveSetting', { name: 'view.webcam.currentCam.toolcalibration-reference', value: name })
 +    }
 +
 +    async adjust(x: number, y: number): Promise<void> {
@@ -1099,7 +1097,7 @@ index 0000000..6b2fa41
 +        this.error = ''
 +        try {
 +            this.$store.dispatch('server/addEvent', { message: script, type: 'command' })
-+            await this.$socket.emitAndWait('printer.gcode.script', { script })
++            await this.$socket.request('printer.gcode.script', { script })
 +            return true
 +        } catch (error) {
 +            const message = typeof error === 'object' && error !== null && 'message' in error ? error.message : error
@@ -1545,10 +1543,10 @@ index 0000000..0166d71
 +</style>
 diff --git a/src/components/panels/ToolchangerPanel.vue b/src/components/panels/ToolchangerPanel.vue
 new file mode 100644
-index 0000000..fe85462
+index 0000000..0affa61
 --- /dev/null
 +++ b/src/components/panels/ToolchangerPanel.vue
-@@ -0,0 +1,77 @@
+@@ -0,0 +1,76 @@
 +<template>
 +    <div>
 +        <panel
@@ -1621,13 +1619,12 @@ index 0000000..fe85462
 +
 +    @Debounce(500)
 +    sendCmd(gcode: string): void {
-+        this.$store.dispatch('server/addEvent', { message: gcode, type: 'command' })
-+        this.$socket.emit('printer.gcode.script', { script: gcode })
++        void this.$store.dispatch('printer/sendGcode', gcode)
 +    }
 +}
 +</script>
 diff --git a/src/components/ui/SpoolIcon.vue b/src/components/ui/SpoolIcon.vue
-index 29ecb3c..b605b24 100644
+index 708ccfb..ef429a1 100644
 --- a/src/components/ui/SpoolIcon.vue
 +++ b/src/components/ui/SpoolIcon.vue
 @@ -69,6 +69,9 @@ export default class SpoolIcon extends Mixins(BaseMixin) {
@@ -1655,11 +1652,11 @@ index 29ecb3c..b605b24 100644
  
      get radialSegments(): RadialSegment[] {
 diff --git a/src/locales/en.json b/src/locales/en.json
-index 538ceb4..e2afc59 100644
+index 0a6b3da..96ef120 100644
 --- a/src/locales/en.json
 +++ b/src/locales/en.json
-@@ -1052,6 +1052,114 @@
-             "TemperaturesInChart": "Temperature [°C]",
+@@ -1061,6 +1061,114 @@
+             "TempTooLow": "Temperature too low for {name}! (min: {min})",
              "TurnHeaterOff": "Turn Heater Off"
          },
 +        "ToolCalibrationPanel": {
@@ -1773,7 +1770,7 @@ index 538ceb4..e2afc59 100644
          "ToolheadControlPanel": {
              "Absolute": "absolute",
              "ALL": "ALL",
-@@ -1105,6 +1213,7 @@
+@@ -1117,6 +1225,7 @@
          "Machine": "Machine",
          "Printers": "Printers",
          "Timelapse": "Timelapse",
@@ -2050,10 +2047,10 @@ index 0000000..1ea3903
 +    return 'AXISCOPE_IDEX ACTION=JOG AXIS=' + axis + ' D=' + direction * step
 +}
 diff --git a/src/routes/index.ts b/src/routes/index.ts
-index 94117ff..5f787e2 100644
+index 211e6fa..d6e6aef 100644
 --- a/src/routes/index.ts
 +++ b/src/routes/index.ts
-@@ -18,6 +18,7 @@ import {
+@@ -19,6 +19,7 @@ import {
      mdiHistory,
      mdiTimelapse,
      mdiWrench,
@@ -2061,7 +2058,7 @@ index 94117ff..5f787e2 100644
  } from '@mdi/js'
  
  const routes: AppRoute[] = [
-@@ -61,6 +62,17 @@ const routes: AppRoute[] = [
+@@ -62,6 +63,17 @@ const routes: AppRoute[] = [
          klipperIsConnected: true,
          position: 30,
      },
@@ -2079,11 +2076,51 @@ index 94117ff..5f787e2 100644
      {
          name: 'heightmap',
          title: 'Heightmap',
+diff --git a/src/store/gui/types.ts b/src/store/gui/types.ts
+index fa8fb57..da732e5 100644
+--- a/src/store/gui/types.ts
++++ b/src/store/gui/types.ts
+@@ -219,6 +219,9 @@ export interface GuiState {
+         }
+         webcam: {
+             currentCam: {
++                'axiscope-idex'?: string
++                toolcalibration?: string
++                'toolcalibration-reference'?: string
+                 dashboard: string
+                 page: string
+             }
+diff --git a/src/store/printer/types.ts b/src/store/printer/types.ts
+index ee613c6..ce11af5 100644
+--- a/src/store/printer/types.ts
++++ b/src/store/printer/types.ts
+@@ -1,3 +1,5 @@
++import type { IdexStatus } from '@/plugins/axiscopeIdex'
++import type { AxiscopeStatus } from '@/plugins/axiscope'
+ import type { PrinterTempHistoryState } from '@/store/printer/tempHistory/types'
+ import type { PrinterEndstopsStatus, PrinterInfo } from '@/types/moonraker/PrinterRPC'
+ import type { GcodeMetadata } from '@/types/moonraker/FileManagerRPC'
+@@ -14,6 +16,15 @@ export interface VTextareaType extends HTMLInputElement {
+ /** The subscribed Klipper printer objects (e.g. `toolhead` or `gcode_macro START_PRINT`) and the printer info */
+ export interface PrinterState
+     extends Partial<KlipperPrinterObjectMap>, Partial<Pick<PrinterInfo, 'hostname' | 'software_version' | 'cpu_info'>> {
++    axiscope_idex?: IdexStatus
++    axiscope?: AxiscopeStatus
++    toolchanger?: {
++        status?: string
++        tool?: string
++        tool_number?: number
++        tool_numbers?: number[]
++        tool_names?: string[]
++    }
+     /** Name of the Klipper application (`app` of printer.info), null for Klipper itself */
+     app_name?: string | null
+     /** Result of the last endstop query */
 diff --git a/src/store/variables.ts b/src/store/variables.ts
-index 1646c77..b5df261 100644
+index 842308c..aef1653 100644
 --- a/src/store/variables.ts
 +++ b/src/store/variables.ts
-@@ -119,6 +119,7 @@ export const allDashboardPanels = [
+@@ -87,6 +87,7 @@ export const allDashboardPanels = [
      'miscellaneous',
      'spoolman',
      'mmu',
@@ -2093,10 +2130,10 @@ index 1646c77..b5df261 100644
  ]
 diff --git a/tests/axiscope.spec.ts b/tests/axiscope.spec.ts
 new file mode 100644
-index 0000000..5a82fdc
+index 0000000..371a5f3
 --- /dev/null
 +++ b/tests/axiscope.spec.ts
-@@ -0,0 +1,244 @@
+@@ -0,0 +1,242 @@
 +import { describe, expect, it, vi } from 'vitest'
 +import { axiscopeControls, AxiscopeContext, AxiscopeStatus } from '../src/plugins/axiscope'
 +import ToolCalibrationPanel from '../src/components/panels/ToolCalibrationPanel.vue'
@@ -2193,7 +2230,7 @@ index 0000000..5a82fdc
 +        error: '',
 +        refreshStatus: vi.fn().mockResolvedValue(undefined),
 +        $store: { dispatch: vi.fn() },
-+        $socket: { emitAndWait: vi.fn().mockResolvedValue('ok') },
++        $socket: { request: vi.fn().mockResolvedValue('ok') },
 +        $t: (key: string) => key,
 +    })
 +    type CommandContext = ReturnType<typeof createContext>
@@ -2206,7 +2243,7 @@ index 0000000..5a82fdc
 +        const context = createContext()
 +        const script = 'CALIBRATE_ALL_XY_OFFSETS CAMERA_CHECK=1 SAVE=1 INCLUDE_Z=0'
 +        expect(await send.call(context, script)).toBe(true)
-+        expect(context.$socket.emitAndWait).toHaveBeenCalledExactlyOnceWith('printer.gcode.script', { script })
++        expect(context.$socket.request).toHaveBeenCalledExactlyOnceWith('printer.gcode.script', { script })
 +        expect(context.$store.dispatch).toHaveBeenCalledWith('server/addEvent', { message: script, type: 'command' })
 +        expect(context.busy).toBe(false)
 +        expect(context.refreshStatus).toHaveBeenCalledOnce()
@@ -2216,11 +2253,11 @@ index 0000000..5a82fdc
 +        for (const change of [{ busy: true }, { printerIsPrinting: true }, { klipperReadyForGui: false }]) {
 +            const context = { ...createContext(), ...change }
 +            expect(await send.call(context, 'AXISCOPE_CONFIRM_TOOL')).toBe(false)
-+            expect(context.$socket.emitAndWait).not.toHaveBeenCalled()
++            expect(context.$socket.request).not.toHaveBeenCalled()
 +        }
 +        const context = createContext()
 +        let resolve: (value: string) => void = () => {}
-+        context.$socket.emitAndWait.mockReturnValue(
++        context.$socket.request.mockReturnValue(
 +            new Promise((done) => {
 +                resolve = done
 +            })
@@ -2229,12 +2266,12 @@ index 0000000..5a82fdc
 +        expect(await send.call(context, 'AXISCOPE_CONFIRM_TOOL')).toBe(false)
 +        resolve('ok')
 +        expect(await first).toBe(true)
-+        expect(context.$socket.emitAndWait).toHaveBeenCalledTimes(1)
++        expect(context.$socket.request).toHaveBeenCalledTimes(1)
 +    })
 +
 +    it('shows Moonraker command errors and releases the pending lock', async () => {
 +        const context = createContext()
-+        context.$socket.emitAndWait.mockRejectedValue({ message: 'Camera Z 30.000 exceeds safe_z 20.000' })
++        context.$socket.request.mockRejectedValue({ message: 'Camera Z 30.000 exceeds safe_z 20.000' })
 +        expect(await send.call(context, 'AXISCOPE_SET_CAMERA_POSITION CURRENT=1')).toBe(false)
 +        expect(context.error).toBe('Camera Z 30.000 exceeds safe_z 20.000')
 +        expect(context.busy).toBe(false)
@@ -2256,7 +2293,7 @@ index 0000000..5a82fdc
 +        statusRequest: 0,
 +        error: '',
 +        $socket: {
-+            emitAndWait: vi.fn().mockResolvedValue({
++            request: vi.fn().mockResolvedValue({
 +                status: {
 +                    axiscope: { ...idle, xy_state: 'awaiting_confirmation', check_tool: 2, confirmed_tools: [0] },
 +                    toolhead: { homed_axes: 'xyz', position: [100, 100, 30] },
@@ -2285,17 +2322,15 @@ index 0000000..5a82fdc
 +    it('queries pending check and tool position on a fresh page without issuing any movement', async () => {
 +        const context = freshPage()
 +        await options.methods.refreshStatus.call(context)
-+        expect(context.$socket.emitAndWait).toHaveBeenCalledExactlyOnceWith('printer.objects.query', {
++        expect(context.$socket.request).toHaveBeenCalledExactlyOnceWith('printer.objects.query', {
 +            objects: { axiscope: null, toolhead: null, toolchanger: null, bed_mesh: null },
 +        })
 +        expect(context.$store.dispatch).toHaveBeenCalledWith(
-+            'printer/getData',
++            'printer/updateStatus',
 +            expect.objectContaining({
-+                status: {
-+                    axiscope: expect.objectContaining({ check_tool: 2, confirmed_tools: [0] }),
-+                    toolhead: expect.any(Object),
-+                    toolchanger: { tool_number: 2 },
-+                },
++                axiscope: expect.objectContaining({ check_tool: 2, confirmed_tools: [0] }),
++                toolhead: expect.any(Object),
++                toolchanger: { tool_number: 2 },
 +            })
 +        )
 +        expect(context.statusLoaded).toBe(true)
@@ -2313,7 +2348,7 @@ index 0000000..5a82fdc
 +    it('ignores an old query response after disconnect and does not unlock confirmation on query failure', async () => {
 +        const context = freshPage()
 +        let resolve: (value: unknown) => void = () => {}
-+        context.$socket.emitAndWait.mockReturnValue(
++        context.$socket.request.mockReturnValue(
 +            new Promise((done) => {
 +                resolve = done
 +            }) as any
@@ -2324,7 +2359,7 @@ index 0000000..5a82fdc
 +        await pending
 +        expect(context.$store.dispatch).not.toHaveBeenCalled()
 +        expect(context.statusLoaded).toBe(false)
-+        context.$socket.emitAndWait.mockRejectedValue({ message: 'Disconnected' })
++        context.$socket.request.mockRejectedValue({ message: 'Disconnected' })
 +        await options.methods.refreshStatus.call(context)
 +        expect(context.error).toBe('Disconnected')
 +        expect(context.statusLoaded).toBe(false)
@@ -2335,15 +2370,15 @@ index 0000000..5a82fdc
 +        expect(options.computed.cameraName.get.call(context)).toBe('Calibration camera')
 +        expect(options.computed.capturedCameraName.get.call(context)).toBe('Calibration camera')
 +        options.methods.rememberCamera.call(context, 'Another camera')
-+        expect(context.$store.dispatch).toHaveBeenCalledWith('gui/setCurrentWebcam', {
-+            page: 'toolcalibration-reference',
++        expect(context.$store.dispatch).toHaveBeenCalledWith('gui/saveSetting', {
++            name: 'view.webcam.currentCam.toolcalibration-reference',
 +            value: 'Another camera',
 +        })
 +    })
 +})
 diff --git a/tests/axiscopeIdex.spec.ts b/tests/axiscopeIdex.spec.ts
 new file mode 100644
-index 0000000..2de43cf
+index 0000000..c6bf083
 --- /dev/null
 +++ b/tests/axiscopeIdex.spec.ts
 @@ -0,0 +1,83 @@
@@ -2408,14 +2443,14 @@ index 0000000..2de43cf
 +    }).options.methods
 +    const context = () => ({
 +        request: 0, loaded: false, klipperReadyForGui: true,
-+        $socket: { emitAndWait: vi.fn().mockResolvedValue({ status: { axiscope_idex: initial, toolhead: {} } }) },
++        $socket: { request: vi.fn().mockResolvedValue({ status: { axiscope_idex: initial, toolhead: {} } }) },
 +        $store: { dispatch: vi.fn() },
 +    })
 +
 +    it('restores IDEX over the Moonraker connection without sending G-code', async () => {
 +        const page = context()
 +        await methods.refresh.call(page)
-+        expect(page.$socket.emitAndWait).toHaveBeenCalledExactlyOnceWith('printer.objects.query', {
++        expect(page.$socket.request).toHaveBeenCalledExactlyOnceWith('printer.objects.query', {
 +            objects: { axiscope_idex: null, toolhead: null },
 +        })
 +        expect(page.loaded).toBe(true)

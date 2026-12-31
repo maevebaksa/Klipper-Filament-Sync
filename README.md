@@ -6,7 +6,7 @@ material, color, nozzle temperature, and bed temperature with Moonraker
 `lane_data`; and retains tool mapping for multi-tool printers while disabling it
 for single-tool printers.
 
-The Mainsail frontend is based on official Mainsail 2.19.0 and compiled by
+The Mainsail frontend is based on official Mainsail 2.20.0 and compiled by
 GitHub Actions. Printer hosts download the tested frontend through Moonraker—no
 Node.js, npm, Vite, TypeScript compilation, or frontend source cache runs on a
 printer.
@@ -17,7 +17,7 @@ Run as the normal printer user while the printer is idle:
 
 ```bash
 cd ~ && \
-curl -fL 'https://github.com/maevebaksa/Klipper-Filament-Sync/releases/download/v2.19.0%2Bfs.2.0.5/filament-sync-unified-2.0.5.tar.gz' -o filament-sync-unified-2.0.5.tar.gz && \
+curl -fL 'https://github.com/maevebaksa/Klipper-Filament-Sync/releases/download/v2.20.0%2Bfs.2.0.5/filament-sync-unified-2.0.5.tar.gz' -o filament-sync-unified-2.0.5.tar.gz && \
 tar -xzf filament-sync-unified-2.0.5.tar.gz && \
 bash filament-sync-unified-2.0.5/install.sh --with-updates
 ```
