@@ -1,4 +1,4 @@
-# Klipper Filament Sync — unified 2.0.6
+# Klipper Filament Sync — unified 2.0.7
 
 One filament-metadata integration for standard Klipper and RatOS. It adds the
 filament controls to Mainsail and, when installed, KlipperScreen; synchronizes
@@ -17,9 +17,9 @@ Run as the normal printer user while the printer is idle:
 
 ```bash
 cd ~ && \
-curl -fL 'https://github.com/maevebaksa/Klipper-Filament-Sync/releases/download/v2.20.0%2Bfs.2.0.6/filament-sync-unified-2.0.6.tar.gz' -o filament-sync-unified-2.0.6.tar.gz && \
-tar -xzf filament-sync-unified-2.0.6.tar.gz && \
-bash filament-sync-unified-2.0.6/install.sh --with-updates
+curl -fL 'https://github.com/maevebaksa/Klipper-Filament-Sync/releases/download/v2.20.0%2Bfs.2.0.7/filament-sync-unified-2.0.7.tar.gz' -o filament-sync-unified-2.0.7.tar.gz && \
+tar -xzf filament-sync-unified-2.0.7.tar.gz && \
+bash filament-sync-unified-2.0.7/install.sh --with-updates
 ```
 
 Run `RESTART` in Mainsail, then hard-refresh the browser. Verify with:
@@ -118,6 +118,12 @@ configured. With neither backend the entry stays hidden.
 6. Raise to clearance, select T0 and verify T1's proposed XYZ corrections.
    Saving restarts Klipper. Remove the CXC before rehoming. Refresh or reconnect
    only reads the active session. Discard to change cameras during calibration.
+
+After updating Axiscope, camera focus and travel Z can be equal. The idle
+Tool calibration page also offers **Bed leveling · T0** for the configured
+bed screws. Remove the CXC first. These moves position the nozzle for manual
+adjustment. Begin at the default 1 mm check height and verify clearance before
+selecting a closer height. Use **Lift clear** to finish.
 
 ### Toolchanger with SexBall
 

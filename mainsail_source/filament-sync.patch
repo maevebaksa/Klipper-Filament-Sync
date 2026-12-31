@@ -372,10 +372,10 @@ index 0000000..04c645b
 +}
 diff --git a/src/components/panels/IdexCalibrationPanel.vue b/src/components/panels/IdexCalibrationPanel.vue
 new file mode 100644
-index 0000000..9cf9ac9
+index 0000000..aaa9c2e
 --- /dev/null
 +++ b/src/components/panels/IdexCalibrationPanel.vue
-@@ -0,0 +1,433 @@
+@@ -0,0 +1,469 @@
 +<template>
 +    <panel :icon="mdiAdjust" :title="label('Title')" :collapsible="false" card-class="idex-calibration">
 +        <v-card-text>
@@ -489,6 +489,28 @@ index 0000000..9cf9ac9
 +                    </v-btn>
 +                </v-col>
 +            </v-row>
++            <template v-if="phase === 'idle' && levelPoints.length">
++                <v-divider class="my-4" />
++                <h3 class="subtitle-1 font-weight-bold">{{ label('LevelTitle') }}</h3>
++                <p class="text-body-2 mb-2">{{ label('LevelGuide') }}</p>
++                <v-select
++                    v-model="levelZ"
++                    dense outlined hide-details
++                    :disabled="busy"
++                    :items="[1, 0.2, 0.1]"
++                    :label="label('LevelHeight')" />
++                <v-row dense class="mt-2">
++                    <v-col v-for="point in levelPoints" :key="point.id" cols="6" md="3">
++                        <v-btn block outlined :disabled="!controls.level" @click="level(point.id)">
++                            {{ point.name }}
++                        </v-btn>
++                        <div class="text-center text-caption">X{{ point.x }} · Y{{ point.y }}</div>
++                    </v-col>
++                </v-row>
++                <v-btn outlined small class="mt-2" :disabled="!controls.level" @click="level(0)">
++                    {{ label('LevelLift') }}
++                </v-btn>
++            </template>
 +            <v-simple-table v-if="status" dense>
 +                <thead>
 +                    <tr>
@@ -522,6 +544,7 @@ index 0000000..9cf9ac9
 +export default class IdexCalibrationPanel extends Mixins(BaseMixin) {
 +    mdiAdjust = mdiAdjust
 +    zoom = 1
++    levelZ = 1
 +    step = 0.1
 +    steps = [0.01, 0.05, 0.1, 1, 10]
 +    jogButtons = ['X−', 'Y+', 'Z+', 'X+', 'Y−', 'Z−']
@@ -730,6 +753,19 @@ index 0000000..9cf9ac9
 +        void this.send('AXISCOPE_IDEX ACTION=BEGIN CLEAR=1' + (this.stations ? ' AUTO=1' : ''))
 +    }
 +
++    get levelPoints() {
++        return this.status?.level_points ?? []
++    }
++
++    level(id: number) {
++        if (!this.controls.level) return
++        if (id === 0) return void this.send('FFCP2_LEVEL POINT=0')
++        const point = this.levelPoints.find((p) => p.id === id)
++        if (!point || !Number.isInteger(id) || ![1, 0.2, 0.1].includes(this.levelZ)) return
++        if (window.confirm(this.label('ConfirmLevel', { name: point.name, z: this.levelZ })))
++            void this.send('FFCP2_LEVEL POINT=' + id + ' CLEAR=1 Z=' + this.levelZ)
++    }
++
 +    moveCamera() {
 +        if (this.controls.moveCamera && window.confirm(this.label('ConfirmMove')))
 +            void this.send('AXISCOPE_IDEX ACTION=CAMERA')
@@ -755,7 +791,7 @@ index 0000000..9cf9ac9
 +    jogScript(button: string): string {
 +        const d = button.endsWith('+') ? 1 : -1
 +        if (!this.controls.jog || !this.jogButtons.includes(button)) return ''
-+        if (this.automatic && (button[0] === 'Z' || this.step > 1 || this.controls.clear)) return ''
++        if (this.automatic && (button[0] === 'Z' || this.step > 1 || !this.controls.atFocus)) return ''
 +        if (this.step > 1 && button[0] !== 'Z' && !this.controls.clear) return ''
 +        if (this.step > 1 && button === 'Z−' && this.position[2] - this.step < (this.clearance ?? Infinity)) return ''
 +        return idexJog(button[0], d, this.step)
@@ -1687,10 +1723,10 @@ index 708ccfb..ef429a1 100644
  
      get radialSegments(): RadialSegment[] {
 diff --git a/src/locales/en.json b/src/locales/en.json
-index 0a6b3da..2c3a84d 100644
+index 0a6b3da..274e5a5 100644
 --- a/src/locales/en.json
 +++ b/src/locales/en.json
-@@ -1061,6 +1061,132 @@
+@@ -1061,6 +1061,137 @@
              "TempTooLow": "Temperature too low for {name}! (min: {min})",
              "TurnHeaterOff": "Turn Heater Off"
          },
@@ -1726,6 +1762,7 @@ index 0a6b3da..2c3a84d 100644
 +                "Clearance": "Clearance Z {z} mm",
 +                "ConfirmClearance": "Do both nozzles clear the CXC and cables across the full travel and parking paths at the current Z?",
 +                "ConfirmDiscard": "Discard unsaved measurements?",
++                "ConfirmLevel": "CXC removed and bed clear? Move T0 above {name} and lower to Z{z} mm without probing?",
 +                "ConfirmMove": "Hands clear? Move T0 to the camera and lower to the configured camera Z?",
 +                "ConfirmNext": "Capture T0 XY, lift, park T0 and move T1 to the camera?",
 +                "ConfirmProbe": "Is T{tool} centered over the switch? This starts two downward probes of up to {travel} mm each.",
@@ -1740,6 +1777,10 @@ index 0a6b3da..2c3a84d 100644
 +                "Independent": "Select independent carriage mode and match the active extruder.",
 +                "JogWarning": "Only probing stops on contact. Watch both nozzles while jogging.",
 +                "Left": "T1 · Left",
++                "LevelGuide": "Remove the CXC, clear the bed, home XYZ and select T0. Start at 1 mm and check clearance. Move to a screw to adjust it by hand. Virtual Center is a reference only.",
++                "LevelHeight": "Check height · raw Z (mm)",
++                "LevelLift": "Lift clear",
++                "LevelTitle": "Bed leveling · T0",
 +                "LightOff": "Light off",
 +                "LightOn": "Light on",
 +                "LostCamera": "The original camera is unavailable. Restore it or discard this session and start again.",
@@ -1823,7 +1864,7 @@ index 0a6b3da..2c3a84d 100644
          "ToolheadControlPanel": {
              "Absolute": "absolute",
              "ALL": "ALL",
-@@ -1117,6 +1243,7 @@
+@@ -1117,6 +1248,7 @@
          "Machine": "Machine",
          "Printers": "Printers",
          "Timelapse": "Timelapse",
@@ -2037,10 +2078,10 @@ index 0000000..d57403a
 +}
 diff --git a/src/plugins/axiscopeIdex.ts b/src/plugins/axiscopeIdex.ts
 new file mode 100644
-index 0000000..26d4db1
+index 0000000..6e66ed3
 --- /dev/null
 +++ b/src/plugins/axiscopeIdex.ts
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,69 @@
 +// Both the router and the page must agree before mounting any motion controls.
 +export function calibrationMode(settings?: object | null) {
 +    if (!settings) return null
@@ -2062,6 +2103,7 @@ index 0000000..26d4db1
 +    current: number[]
 +    max_travel: number
 +    automatic?: boolean
++    level_points?: { id: number; name: string; x: number; y: number }[]
 +    stations?: { camera: number[]; switch: number[]; safe_z: number; auto_save: boolean } | null
 +}
 +
@@ -2084,17 +2126,21 @@ index 0000000..26d4db1
 +    const usable = active && matches && ctx.cameraReady
 +    const automatic = !!a?.automatic
 +    const cameraPhase = phase === 'xy0' || phase === 'xy1'
++    const focus = a?.stations?.camera?.[2]
++    const atFocus = typeof focus === 'number' ? Math.abs(z - focus) <= 0.001 : !clear
 +    const moving = automatic && (phase === 'z0' || phase === 'z1')
 +    return {
 +        expected,
++        level: valid && phase === 'idle' && t === 0 && !!a?.level_points?.length,
++        atFocus,
 +        moveCamera: valid && automatic && phase === 'ready' && t === 0 && ctx.cameraReady,
 +        clear,
 +        begin: valid && phase === 'idle' && t === 0 && z > 0 && ctx.cameraReady,
 +        test: valid && phase === 'test',
-+        jog: active && (!automatic || (cameraPhase && matches)),
++        jog: active && (!automatic || (cameraPhase && matches && atFocus)),
 +        raise: active && !clear && !moving,
 +        select: !automatic && clear && (phase === 'xy1' || phase === 'review'),
-+        capture: usable && cameraPhase && (!automatic || !clear),
++        capture: usable && cameraPhase && (!automatic || atFocus),
 +        probe: !automatic && usable && !clear && (phase === 'z0' || phase === 'z1'),
 +        save: clear && phase === 'review' && t === 0 && a?.result?.length === 3 && a.result.every(Number.isFinite),
 +    }
@@ -2449,10 +2495,10 @@ index 0000000..371a5f3
 +})
 diff --git a/tests/axiscopeIdex.spec.ts b/tests/axiscopeIdex.spec.ts
 new file mode 100644
-index 0000000..b541c4a
+index 0000000..816c530
 --- /dev/null
 +++ b/tests/axiscopeIdex.spec.ts
-@@ -0,0 +1,122 @@
+@@ -0,0 +1,162 @@
 +// @vitest-environment jsdom
 +import { describe, expect, it, vi } from 'vitest'
 +import { calibrationMode, idexControls, idexJog, IdexStatus } from '../src/plugins/axiscopeIdex'
@@ -2517,6 +2563,28 @@ index 0000000..b541c4a
 +        expect(probing.probe || probing.jog || probing.select || probing.capture).toBe(false)
 +    })
 +
++    it('allows alignment and capture at shared focus and travel height', () => {
++        const s: IdexStatus = {
++            ...initial, phase: 'xy0', automatic: true, clearance: 38,
++            stations: { camera: [116, 134, 38], switch: [89, 132, 20], safe_z: 38, auto_save: true },
++        }
++        const ctx = { ...ready, position: [116, 134, 38] }
++        expect(idexControls(s, ctx).jog).toBe(true)
++        expect(idexControls(s, ctx).capture).toBe(true)
++        expect(idexControls({ ...s, phase: 'xy1', tool: 1 }, ctx).capture).toBe(true)
++        expect(idexControls(s, atCamera).capture).toBe(false)
++        expect(idexControls(s, { ...ctx, position: [116, 134, 37] }).capture).toBe(false)
++    })
++
++    it('limits screw controls to idle and homed T0 without requiring a camera', () => {
++        const s = { ...initial, level_points: [{ id: 2, x: 112, y: 8, name: 'Center Front' }] }
++        expect(idexControls(s, { ...ready, cameraReady: false }).level).toBe(true)
++        expect(idexControls({ ...s, tool: 1 }, ready).level).toBe(false)
++        expect(idexControls({ ...s, phase: 'xy0' }, ready).level).toBe(false)
++        expect(idexControls(initial, ready).level).toBe(false)
++        expect(idexControls(s, { ...ready, homed: false }).level).toBe(false)
++    })
++
 +    it('only generates supported IDEX jog scripts', () => {
 +        expect(idexJog('X', -1, 0.05)).toBe('AXISCOPE_IDEX ACTION=JOG AXIS=X D=-0.05')
 +        expect(idexJog('Z', 1, 1)).toBe('AXISCOPE_IDEX ACTION=JOG AXIS=Z D=1')
@@ -2552,6 +2620,24 @@ index 0000000..b541c4a
 +                ['AXISCOPE_IDEX ACTION=ALIGN T=0'],
 +                ['AXISCOPE_IDEX ACTION=ALIGN T=1'],
 +            ])
++        } finally {
++            confirm.mockRestore()
++        }
++    })
++
++    it('confirms a named screw and only sends a configured index and allowed Z', () => {
++        const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
++        try {
++            const page = { levelPoints: [{ id: 2, name: 'Center Front' }], levelZ: 1, controls: { level: true },
++                label: (k: string) => k, send: vi.fn() }
++            methods.level.call(page, 2)
++            confirm.mockReturnValue(true)
++            methods.level.call(page, 7)
++            methods.level.call(page, 2)
++            page.levelZ = -1
++            methods.level.call(page, 2)
++            methods.level.call(page, 0)
++            expect(page.send.mock.calls).toEqual([['FFCP2_LEVEL POINT=2 CLEAR=1 Z=1'], ['FFCP2_LEVEL POINT=0']])
 +        } finally {
 +            confirm.mockRestore()
 +        }

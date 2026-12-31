@@ -1,4 +1,4 @@
-# Unified 2.0.6
+# Unified 2.0.7
 
 This release adds configured FFCP2 camera and switch travel, XY before Z,
 and optional backend auto-save to the Mainsail Tool calibration route. The original toolchanger panel is unchanged.
