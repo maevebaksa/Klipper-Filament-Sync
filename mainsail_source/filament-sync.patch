@@ -2047,7 +2047,7 @@ index 0000000..1ea3903
 +    return 'AXISCOPE_IDEX ACTION=JOG AXIS=' + axis + ' D=' + direction * step
 +}
 diff --git a/src/routes/index.ts b/src/routes/index.ts
-index 211e6fa..d6e6aef 100644
+index 211e6fa..6754a8d 100644
 --- a/src/routes/index.ts
 +++ b/src/routes/index.ts
 @@ -19,6 +19,7 @@ import {
@@ -2065,7 +2065,7 @@ index 211e6fa..d6e6aef 100644
 +    {
 +        name: 'toolcalibration',
 +        title: 'Tool calibration',
-+        path: '/toolCalibration',
++        path: ROUTE_PATHS.toolcalibration,
 +        icon: mdiAdjust,
 +        component: () => import('../pages/ToolCalibration.vue'),
 +        alwaysShow: false,
@@ -2076,6 +2076,18 @@ index 211e6fa..d6e6aef 100644
      {
          name: 'heightmap',
          title: 'Heightmap',
+diff --git a/src/routes/paths.ts b/src/routes/paths.ts
+index ea07aa2..4b7cea6 100644
+--- a/src/routes/paths.ts
++++ b/src/routes/paths.ts
+@@ -8,6 +8,7 @@ export const ROUTE_PATHS = {
+     farm: '/allPrinters',
+     webcam: '/cam',
+     console: '/console',
++    toolcalibration: '/toolCalibration',
+     heightmap: '/heightmap',
+     gcodefiles: '/files',
+     gcodeviewer: '/viewer',
 diff --git a/src/store/gui/types.ts b/src/store/gui/types.ts
 index fa8fb57..da732e5 100644
 --- a/src/store/gui/types.ts
