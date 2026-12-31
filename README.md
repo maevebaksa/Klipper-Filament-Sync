@@ -1,4 +1,4 @@
-# Klipper Filament Sync — unified 2.0.4
+# Klipper Filament Sync — unified 2.0.5
 
 One filament-metadata integration for standard Klipper and RatOS. It adds the
 filament controls to Mainsail and, when installed, KlipperScreen; synchronizes
@@ -17,9 +17,9 @@ Run as the normal printer user while the printer is idle:
 
 ```bash
 cd ~ && \
-curl -fL 'https://github.com/maevebaksa/Klipper-Filament-Sync/releases/download/v2.19.0%2Bfs.2.0.4/filament-sync-unified-2.0.4.tar.gz' -o filament-sync-unified-2.0.4.tar.gz && \
-tar -xzf filament-sync-unified-2.0.4.tar.gz && \
-bash filament-sync-unified-2.0.4/install.sh --with-updates
+curl -fL 'https://github.com/maevebaksa/Klipper-Filament-Sync/releases/download/v2.19.0%2Bfs.2.0.5/filament-sync-unified-2.0.5.tar.gz' -o filament-sync-unified-2.0.5.tar.gz && \
+tar -xzf filament-sync-unified-2.0.5.tar.gz && \
+bash filament-sync-unified-2.0.5/install.sh --with-updates
 ```
 
 Run `RESTART` in Mainsail, then hard-refresh the browser. Verify with:
@@ -88,8 +88,34 @@ reboot compilation and overlapping-watch warning.
 
 ## Axiscope calibration through OctoEverywhere
 
-The Mainsail navigation now includes **Tool calibration** when `[axiscope]` is
-configured. It uses Mainsail's existing Moonraker connection and camera renderer,
+**Tool calibration** uses the printer's configured Axiscope backend. Mainsail
+shows one navigation entry when either `[axiscope_idex]` or `[axiscope]` is
+configured. With neither backend the entry stays hidden.
+
+### FlashForge Creator Pro 2 (IDEX)
+
+1. Install the [FFCP2 Axiscope backend](https://github.com/maevebaksa/Axiscope/blob/main/INSTALL-FFCP2.md)
+   and restart Klipper. Use `[axiscope_idex]` only. The installer can migrate the
+   old CXC switch monitor. Existing users of that backend can update Mainsail alone.
+2. Add the CXC V2 as an enabled webcam in Mainsail using a relative MJPEG
+   stream path such as `/webcam2/?action=stream` if that is its Crowsnest route.
+   Use the normal Mainsail page locally or through OctoEverywhere. The integrated
+   panel uses the Mainsail camera renderer and Moonraker socket. It does not load
+   a separate HTML page or open a port.
+3. Home with the CXC off the bed. Select T0 and raise Z in the dashboard.
+   Secure the CXC where both nozzles can reach it. Verify travel and parking
+   clearance before recording Z. Open **Tool calibration** and select the camera.
+4. Read the switch released, pressed by hand and released again. Clear your
+   hands before motion. Use the crosshair to center each nozzle manually.
+   Jog moves do not stop on contact. Raise to clearance before travel, approach
+   the switch with a small visible gap and confirm the two Z taps per tool.
+5. Raise to clearance, select T0 and verify T1's proposed XYZ corrections.
+   Saving restarts Klipper. Remove the CXC before rehoming. Refresh or reconnect
+   only reads the active session. Discard to change cameras during calibration.
+
+### Toolchanger with SexBall
+
+The toolchanger panel requires `[axiscope]`. It uses Mainsail's existing Moonraker connection and camera renderer,
 including the nozzle crosshair, instead of opening the Axiscope port-3000 UI.
 Your filament controls and Sarah's tool mapping remain included.
 
@@ -148,10 +174,10 @@ Moonraker by Eric Callahan and contributors, and Mainsail by the Mainsail crew.
 
 ## Validation and source
 
-Release 2.0.4 passed 15 installer/updater tests and 59 Mainsail/frontend unit
-tests, plus lint, TypeScript and production compilation locally. GitHub Actions
-reruns these gates and validates archives/checksums before publishing. See
-`BUILD-STATUS.md` and the release assets for exact source identities.
+GitHub Actions checks the installer, update logic, frontend lint, unit tests,
+TypeScript, production compilation and release archives before publishing.
+The IDEX tests cover backend selection, travel guards, tool matching and
+reconnect behavior. See `BUILD-STATUS.md` and the release assets for exact source identities.
 
 - [Source repository](https://github.com/maevebaksa/Klipper-Filament-Sync)
 - [Latest release](https://github.com/maevebaksa/Klipper-Filament-Sync/releases/latest)

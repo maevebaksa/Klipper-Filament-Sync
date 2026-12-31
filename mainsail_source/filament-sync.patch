@@ -279,6 +279,26 @@ index 0000000..f118814
 +    text-align: left;
 +}
 +</style>
+diff --git a/src/components/mixins/navigation.ts b/src/components/mixins/navigation.ts
+index a74c8af..23fa377 100644
+--- a/src/components/mixins/navigation.ts
++++ b/src/components/mixins/navigation.ts
+@@ -5,6 +5,7 @@ import { mdiLinkVariant, mdiViewDashboardOutline } from '@mdi/js'
+ import BaseMixin from '@/components/mixins/base'
+ import { PrinterStateKlipperConfig } from '@/store/printer/types'
+ import { GuiNavigationStateEntry } from '@/store/gui/navigation/types'
++import { calibrationMode } from '@/plugins/axiscopeIdex'
+ 
+ export interface NaviPoint {
+     type: 'link' | 'route'
+@@ -157,6 +158,7 @@ export default class NavigationMixin extends Mixins(BaseMixin) {
+         else if (route.moonrakerComponent && !this.moonrakerComponents.includes(route.moonrakerComponent)) return false
+         else if (route.registeredDirectory && !this.registeredDirectories.includes(route.registeredDirectory))
+             return false
++        else if (route.name === 'toolcalibration' && !calibrationMode(this.klipperConfigfileSettings)) return false
+         else if (route.klipperComponent && !(route.klipperComponent in this.klipperConfigfileSettings)) return false
+         else if (route.klipperIsConnected && !this.klippyIsConnected) return false
+ 
 diff --git a/src/components/mixins/toolchanger.ts b/src/components/mixins/toolchanger.ts
 new file mode 100644
 index 0000000..e01992d
@@ -352,6 +372,410 @@ index 0000000..e01992d
 +        this.$socket.emit('printer.gcode.script', { script: gcode })
 +    }
 +}
+diff --git a/src/components/panels/IdexCalibrationPanel.vue b/src/components/panels/IdexCalibrationPanel.vue
+new file mode 100644
+index 0000000..d891aa4
+--- /dev/null
++++ b/src/components/panels/IdexCalibrationPanel.vue
+@@ -0,0 +1,398 @@
++<template>
++    <panel :icon="mdiAdjust" :title="label('Title')" :collapsible="false" card-class="idex-calibration">
++        <v-card-text>
++            <v-alert v-if="error" dense outlined type="error">{{ error }}</v-alert>
++            <div class="d-flex flex-wrap align-center mb-2">
++                <v-chip small class="mr-2 mb-1" :color="isIndependent ? 'primary' : 'warning'">
++                    {{ isIndependent ? tools[tool] : label('Independent') }}
++                </v-chip>
++                <span class="mr-3 mb-1">{{ xyz(position) }} mm</span>
++                <span v-if="active" class="mr-3 mb-1">{{ label('Clearance', { z: format(clearance) }) }}</span>
++                <v-spacer />
++                <v-btn small text :disabled="busy || !klipperReadyForGui" @click="refresh">
++                    {{ $t('Panels.ToolCalibrationPanel.RefreshStatus') }}
++                </v-btn>
++            </div>
++            <v-row>
++                <v-col cols="12" md="7">
++                    <v-select
++                        v-model="cameraName"
++                        dense
++                        outlined
++                        hide-details
++                        :items="webcams"
++                        item-text="name"
++                        item-value="name"
++                        :disabled="busy || active"
++                        :label="$t('Panels.ToolCalibrationPanel.Camera')" />
++                    <div v-if="camera" class="cxc-frame mt-3">
++                        <div :style="{ transform: 'scale(' + zoom + ')' }">
++                            <webcam-wrapper :key="camera.name" :webcam="camera" :show-fps="false" page="axiscope-idex" />
++                        </div>
++                        <div class="cxc-target" />
++                    </div>
++                    <v-alert v-else class="mt-3" dense outlined type="warning">
++                        {{ $t('Panels.ToolCalibrationPanel.NoCamera') }}
++                    </v-alert>
++                    <div class="d-flex align-center flex-wrap mt-3">
++                        <v-btn small outlined class="mr-2 mb-2" :disabled="!enabled" @click="send('CXC_ON')">
++                            {{ label('LightOn') }}
++                        </v-btn>
++                        <v-btn small outlined class="mr-3 mb-2" :disabled="!enabled" @click="send('CXC_OFF')">
++                            {{ label('LightOff') }}
++                        </v-btn>
++                        <v-slider v-model="zoom" class="cxc-zoom" :min="1" :max="5" :step="0.25" hide-details :label="zoom + '×'" />
++                    </div>
++                </v-col>
++                <v-col cols="12" md="5">
++                    <div class="text-subtitle-1 font-weight-bold mb-1">{{ stage }}</div>
++                    <p>{{ guide }}</p>
++                    <v-btn v-if="phase === 'idle'" block color="primary" :disabled="!controls.begin" @click="begin">
++                        {{ label('Begin') }}
++                    </v-btn>
++                    <v-btn v-else-if="phase === 'test'" block color="primary" :disabled="!controls.test" @click="send('CXC_STATUS')">
++                        {{ label('Read') }} · {{ test + 1 }}/3
++                    </v-btn>
++                    <v-btn v-else-if="phase === 'review'" block color="primary" :disabled="!controls.save" @click="save">
++                        {{ label('Save') }}
++                    </v-btn>
++                    <v-btn v-else-if="phase === 'xy0' || phase === 'xy1'" block color="primary" :disabled="!controls.capture" @click="capture">
++                        {{ label('Capture', { tool: controls.expected }) }}
++                    </v-btn>
++                    <v-btn v-else-if="phase === 'z0' || phase === 'z1'" block color="primary" :disabled="!controls.probe" @click="probe">
++                        {{ label('Probe', { tool: controls.expected }) }}
++                    </v-btn>
++                    <div class="d-flex align-center my-2">
++                        <span>{{ switchText }}</span>
++                        <v-spacer />
++                        <v-btn v-if="phase !== 'test'" text small :disabled="!enabled" @click="send('CXC_STATUS')">
++                            {{ label('Read') }}
++                        </v-btn>
++                    </div>
++                    <template v-if="active && phase !== 'test'">
++                        <v-divider class="mb-3" />
++                        <v-select v-model="step" :items="steps" :label="label('Step')" dense outlined hide-details />
++                        <div class="cxc-jog my-2">
++                            <v-btn
++                                v-for="button in jogButtons"
++                                :key="button"
++                                outlined
++                                :disabled="!controls.jog || !jogScript(button)"
++                                @click="jog(button)">
++                                {{ button }}
++                            </v-btn>
++                        </div>
++                        <p class="text-caption">{{ label('JogWarning') }}</p>
++                        <v-btn block outlined class="mb-2" :disabled="!controls.raise" @click="send('AXISCOPE_IDEX ACTION=RAISE')">
++                            {{ label('Raise') }}
++                        </v-btn>
++                        <div class="d-flex">
++                            <v-btn
++                                v-for="(name, index) in tools"
++                                :key="name"
++                                class="flex-grow-1 mx-1"
++                                :disabled="!controls.select || index === tool"
++                                @click="selectTool(index)">
++                                {{ name }}
++                            </v-btn>
++                        </div>
++                    </template>
++                    <v-btn v-if="active" block text class="mt-3" :disabled="!enabled" @click="discard">
++                        {{ $t('Panels.ToolCalibrationPanel.Discard') }}
++                    </v-btn>
++                </v-col>
++            </v-row>
++            <v-simple-table v-if="status" dense>
++                <thead>
++                    <tr>
++                        <th>{{ label('Offsets') }}</th>
++                        <th>X (mm)</th>
++                        <th>Y (mm)</th>
++                        <th>Z (mm)</th>
++                    </tr>
++                </thead>
++                <tbody>
++                    <tr v-for="row in rows" :key="row.title">
++                        <td>{{ row.title }}</td>
++                        <td v-for="i in 3" :key="i">{{ format(row.values[i - 1]) }}</td>
++                    </tr>
++                </tbody>
++            </v-simple-table>
++        </v-card-text>
++    </panel>
++</template>
++
++<script lang="ts">
++import { Component, Mixins, Watch } from 'vue-property-decorator'
++import { mdiAdjust } from '@mdi/js'
++import BaseMixin from '@/components/mixins/base'
++import Panel from '@/components/ui/Panel.vue'
++import WebcamWrapper from '@/components/webcams/WebcamWrapper.vue'
++import { GuiWebcamStateWebcam } from '@/store/gui/webcams/types'
++import { IdexStatus, idexControls, idexJog } from '@/plugins/axiscopeIdex'
++
++@Component({ components: { Panel, WebcamWrapper } })
++export default class IdexCalibrationPanel extends Mixins(BaseMixin) {
++    mdiAdjust = mdiAdjust
++    zoom = 1
++    step = 0.1
++    steps = [0.01, 0.05, 0.1, 1, 10]
++    jogButtons = ['X−', 'Y+', 'Z+', 'X+', 'Y−', 'Z−']
++    busy = false
++    loaded = false
++    request = 0
++    error = ''
++
++    label(key: string, values: Record<string, unknown> = {}): string {
++        return this.$t('Panels.ToolCalibrationPanel.Idex.' + key, values).toString()
++    }
++
++    get status(): IdexStatus | undefined {
++        return this.$store.state.printer.axiscope_idex
++    }
++
++    get phase() {
++        return this.status?.phase
++    }
++
++    get active() {
++        return !!this.phase && this.phase !== 'idle'
++    }
++
++    get test() {
++        return this.status?.test ?? 0
++    }
++
++    get tool() {
++        return this.status?.tool ?? -1
++    }
++
++    get tools() {
++        return [this.label('Right'), this.label('Left')]
++    }
++
++    get isIndependent() {
++        return this.tool === 0 || this.tool === 1
++    }
++
++    get clearance() {
++        return this.status?.clearance
++    }
++
++    get position(): number[] {
++        return this.$store.state.printer.toolhead?.position ?? []
++    }
++
++    get homed() {
++        return this.$store.state.printer.toolhead?.homed_axes === 'xyz'
++    }
++
++    get enabled() {
++        return this.klipperReadyForGui && !!this.status && this.loaded && !this.busy && !this.printerIsPrinting
++    }
++
++    get controls() {
++        return idexControls(this.status, {
++            enabled: this.enabled,
++            cameraReady: !!this.camera,
++            homed: this.homed,
++            position: this.position,
++        })
++    }
++
++    get webcams(): GuiWebcamStateWebcam[] {
++        return (this.$store.getters['gui/webcams/getWebcams'] ?? []).filter(
++            (cam: GuiWebcamStateWebcam) => cam.enabled && cam.service !== 'grid'
++        )
++    }
++
++    get cameraName(): string {
++        const saved = this.$store.state.gui.view.webcam.currentCam['axiscope-idex']
++        if (this.active || this.webcams.some((cam) => cam.name === saved)) return saved ?? ''
++        return this.webcams.find((cam) => /cxc|axiscope|calibrat/i.test(cam.name))?.name ?? this.webcams[0]?.name ?? ''
++    }
++
++    set cameraName(name: string) {
++        this.$store.dispatch('gui/setCurrentWebcam', { page: 'axiscope-idex', value: name })
++    }
++
++    get camera(): GuiWebcamStateWebcam | undefined {
++        const cam = this.webcams.find((item) => item.name === this.cameraName)
++        // Use a fixed reticle outside the zoom layer, including on non-MJPEG renderers.
++        return cam && { ...cam, extra_data: { ...cam.extra_data, nozzleCrosshair: false } }
++    }
++
++    get stage() {
++        const stages = ['idle', 'test', 'xy0', 'z0', 'xy1', 'z1', 'review']
++        if (!this.phase || !stages.includes(this.phase)) return this.label('Title')
++        return (stages.indexOf(this.phase) + 1) + '/7 · ' + this.label('Stages.' + this.phase)
++    }
++
++    get switchText() {
++        const state = this.status?.pressed
++        return this.label(state == null ? 'Unknown' : state ? 'Pressed' : 'Open')
++    }
++
++    get guide(): string {
++        if (!this.klipperReadyForGui) return this.$t('Panels.ToolCalibrationPanel.NotReady').toString()
++        if (this.busy) return this.$t('Panels.ToolCalibrationPanel.Working').toString()
++        if (!this.loaded) return this.$t('Panels.ToolCalibrationPanel.Restoring').toString()
++        if (this.printerIsPrinting) return this.$t('Panels.ToolCalibrationPanel.Printing').toString()
++        if (!this.homed) return this.label('Home')
++        if (!this.isIndependent) return this.label('Independent')
++        if (!this.camera && this.active) return this.label('LostCamera')
++        if (this.phase === 'idle') return this.label('Start')
++        if (this.phase === 'test') return this.label(['Released', 'Held', 'ReleaseAgain'][this.test])
++        if (this.phase === 'review') return this.label('Review')
++        if (this.tool !== this.controls.expected) return this.label('Change', { tool: this.controls.expected })
++        if (this.phase === 'xy0') return this.label('Center')
++        if (this.phase === 'xy1') return this.label('Repeat', { z: this.format(this.status?.camera?.[0]?.[2]) })
++        return this.label('Approach', { travel: this.status?.max_travel })
++    }
++
++    get rows() {
++        const s = this.status
++        if (!s) return []
++        const rows = [{ title: this.label('Current'), values: s.current }]
++        if (s.result) rows.push({ title: this.label('Proposed'), values: s.result })
++        s.camera.forEach((values, tool) => {
++            rows.push({ title: this.label('CameraRow', { tool }), values })
++            if (s.contacts[tool]) rows.push({ title: this.label('SwitchRow', { tool }), values: s.contacts[tool] })
++        })
++        return rows
++    }
++
++    format(v?: number | null): string {
++        return typeof v === 'number' && Number.isFinite(v) ? v.toFixed(3) : '—'
++    }
++
++    xyz(values: number[]): string {
++        return ['X', 'Y', 'Z'].map((axis, i) => axis + ' ' + this.format(values[i])).join('  ')
++    }
++
++    @Watch('klipperReadyForGui', { immediate: true })
++    onReady(ready: boolean) {
++        this.loaded = false
++        this.request++
++        if (ready) void this.refresh()
++    }
++
++    beforeDestroy() {
++        this.request++
++        this.loaded = false
++    }
++
++    async refresh() {
++        const id = ++this.request
++        this.loaded = false
++        try {
++            const result = await this.$socket.emitAndWait('printer.objects.query', {
++                objects: { axiscope_idex: null, toolhead: null },
++            })
++            if (this.request !== id || !this.klipperReadyForGui) return
++            if (!result?.status?.axiscope_idex || !result.status.toolhead) throw new Error(this.label('Missing'))
++            await this.$store.dispatch('printer/getData', result)
++            if (this.request === id && this.klipperReadyForGui) this.loaded = true
++        } catch (e) {
++            if (this.request === id) this.error = this.message(e)
++        }
++    }
++
++    message(e: unknown): string {
++        const value = typeof e === 'object' && e !== null && 'message' in e ? e.message : e
++        return typeof value === 'string' && value ? value : this.$t('Panels.ToolCalibrationPanel.CommandFailed').toString()
++    }
++
++    async send(script: string) {
++        if (!this.enabled || !script) return
++        const id = this.request
++        this.busy = true
++        this.error = ''
++        try {
++            this.$store.dispatch('server/addEvent', { message: script, type: 'command' })
++            await this.$socket.emitAndWait('printer.gcode.script', { script })
++        } catch (e) {
++            if (this.request === id) this.error = this.message(e)
++        } finally {
++            if (this.request === id && this.klipperReadyForGui) await this.refresh()
++            this.busy = false
++        }
++    }
++
++    begin() {
++        if (!this.controls.begin || !window.confirm(this.label('ConfirmClearance'))) return
++        const name = this.cameraName
++        this.cameraName = name
++        void this.send('AXISCOPE_IDEX ACTION=BEGIN CLEAR=1')
++    }
++
++    capture() {
++        if (this.controls.capture) void this.send('AXISCOPE_IDEX ACTION=CAPTURE')
++    }
++
++    probe() {
++        if (!this.controls.probe || !window.confirm(this.label('ConfirmProbe', { tool: this.tool, travel: this.status?.max_travel }))) return
++        void this.send('AXISCOPE_IDEX ACTION=PROBE T=' + this.tool + ' CENTERED=1')
++    }
++
++    selectTool(t: number) {
++        if (!this.controls.select || !this.tools[t] || t === this.tool || !window.confirm(this.label('ConfirmTool', { tool: t }))) return
++        void this.send('AXISCOPE_IDEX ACTION=SELECT T=' + t)
++    }
++
++    jogScript(button: string): string {
++        const d = button.endsWith('+') ? 1 : -1
++        if (!this.controls.jog || !this.jogButtons.includes(button)) return ''
++        if (this.step > 1 && button[0] !== 'Z' && !this.controls.clear) return ''
++        if (this.step > 1 && button === 'Z−' && this.position[2] - this.step < (this.clearance ?? Infinity)) return ''
++        return idexJog(button[0], d, this.step)
++    }
++
++    jog(button: string) {
++        void this.send(this.jogScript(button))
++    }
++
++    save() {
++        if (!this.controls.save || !this.status?.result) return
++        if (window.confirm(this.label('ConfirmSave', { xyz: this.xyz(this.status.result) })))
++            void this.send('AXISCOPE_IDEX ACTION=SAVE CONFIRM=1')
++    }
++
++    discard() {
++        if (this.active && window.confirm(this.label('ConfirmDiscard'))) void this.send('AXISCOPE_IDEX ACTION=DISCARD')
++    }
++}
++</script>
++
++<style scoped>
++.cxc-frame {
++    overflow: hidden;
++    position: relative;
++}
++.cxc-target {
++    position: absolute;
++    inset: 0;
++    pointer-events: none;
++    background: linear-gradient(#61ffda, #61ffda) center / 100% 1px no-repeat,
++        linear-gradient(#61ffda, #61ffda) center / 1px 100% no-repeat;
++}
++.cxc-target::after {
++    content: '';
++    position: absolute;
++    top: 50%;
++    left: 50%;
++    width: 42px;
++    height: 42px;
++    transform: translate(-50%, -50%);
++    border: 1px solid #61ffda;
++    border-radius: 50%;
++}
++.cxc-zoom {
++    min-width: 110px;
++}
++.cxc-jog {
++    display: grid;
++    grid-template-columns: repeat(3, minmax(0, 1fr));
++    gap: 8px;
++}
++</style>
 diff --git a/src/components/panels/ToolCalibrationPanel.vue b/src/components/panels/ToolCalibrationPanel.vue
 new file mode 100644
 index 0000000..6b2fa41
@@ -1231,10 +1655,10 @@ index 29ecb3c..b605b24 100644
  
      get radialSegments(): RadialSegment[] {
 diff --git a/src/locales/en.json b/src/locales/en.json
-index 538ceb4..89bf49a 100644
+index 538ceb4..e2afc59 100644
 --- a/src/locales/en.json
 +++ b/src/locales/en.json
-@@ -1052,6 +1052,63 @@
+@@ -1052,6 +1052,114 @@
              "TemperaturesInChart": "Temperature [°C]",
              "TurnHeaterOff": "Turn Heater Off"
          },
@@ -1256,6 +1680,57 @@ index 538ceb4..89bf49a 100644
 +            "Headline": "Tool calibration",
 +            "HeightError": "Z {z} mm exceeds safe_z {safe} mm. Set safe_z at or above the camera height and verify clearance along the entire travel path, then restart Klipper.",
 +            "HomeFirst": "Home XYZ and perform your normal gantry leveling before calibration.",
++            "Idex": {
++                "Approach": "Raise to clearance before travel. Center the nozzle over the switch. Lower to a small visible gap within {travel} mm of triggering. Keep hands clear.",
++                "Begin": "Record clearance",
++                "CameraRow": "T{tool} camera",
++                "Capture": "Capture T{tool} XY",
++                "Center": "Travel at clearance. Lower carefully, center T0 on the crosshair without touching the camera, then capture XY.",
++                "Change": "Raise to clearance, then select T{tool}. Keep the CXC fixed.",
++                "Clearance": "Clearance Z {z} mm",
++                "ConfirmClearance": "Do both nozzles clear the CXC and cables across the full travel and parking paths at the current Z?",
++                "ConfirmDiscard": "Discard unsaved measurements?",
++                "ConfirmProbe": "Is T{tool} centered over the switch? This starts two downward probes of up to {travel} mm each.",
++                "ConfirmSave": "Save T1 offsets {xyz} mm and restart Klipper?",
++                "ConfirmTool": "Park the active carriage and select T{tool}?",
++                "Current": "Current T1",
++                "Held": "Hold down the switch by hand, then read it. Expect pressed.",
++                "Home": "Remove the CXC from the bed before homing XYZ. Home from the dashboard, then return here with T0 selected.",
++                "Independent": "Select independent carriage mode and match the active extruder.",
++                "JogWarning": "Only probing stops on contact. Watch both nozzles while jogging.",
++                "Left": "T1 · Left",
++                "LightOff": "Light off",
++                "LightOn": "Light on",
++                "LostCamera": "The original camera is unavailable. Restore it or discard this session and start again.",
++                "Missing": "No IDEX status received. Check the Axiscope FFCP2 installation and refresh.",
++                "Offsets": "Offsets and readings",
++                "Open": "Last reading · Open",
++                "Pressed": "Last reading · Pressed",
++                "Probe": "Probe T{tool} twice",
++                "Proposed": "Proposed T1",
++                "Raise": "Raise to clearance",
++                "Read": "Read switch",
++                "ReleaseAgain": "Release the switch and read it again. Expect open. Keep hands clear before moving.",
++                "Released": "Read the switch with nothing touching it. Expect open.",
++                "Repeat": "Use the same camera and raw Z {z} mm as T0. Center T1 on the crosshair before capturing.",
++                "Review": "Raise to clearance and select T0. Review the proposed T1 correction below. Saving restarts Klipper. Remove the CXC before homing again.",
++                "Right": "T0 · Right",
++                "Save": "Save XYZ and restart",
++                "Stages": {
++                    "idle": "Set clearance",
++                    "review": "Review T1 offsets",
++                    "test": "Test the switch",
++                    "xy0": "T0 camera",
++                    "xy1": "T1 camera",
++                    "z0": "T0 switch",
++                    "z1": "T1 switch"
++                },
++                "Start": "Select T0 and a live CXC camera. Raise Z using the dashboard. Secure the CXC where both nozzles can reach it and verify clearance across both parking paths.",
++                "Step": "Jog step (mm)",
++                "SwitchRow": "T{tool} switch",
++                "Title": "Tool calibration · FFCP2 IDEX",
++                "Unknown": "Switch not yet read"
++            },
 +            "Instructions": "Select the alignment camera. With physical T0 selected, jog its nozzle onto the crosshair at a noncontact inspection height and capture the camera position. Calibrate XY, then visually confirm every tool.",
 +            "MoveCamera": "Move T{tool} to camera",
 +            "NoCamera": "Add the Axiscope camera in Settings → Webcams. Use a relative stream URL such as /webcam2/?action=stream for remote access.",
@@ -1298,7 +1773,7 @@ index 538ceb4..89bf49a 100644
          "ToolheadControlPanel": {
              "Absolute": "absolute",
              "ALL": "ALL",
-@@ -1105,6 +1162,7 @@
+@@ -1105,6 +1213,7 @@
          "Machine": "Machine",
          "Printers": "Printers",
          "Timelapse": "Timelapse",
@@ -1404,25 +1879,35 @@ index 7327676..7e841cd 100644
 +</style>
 diff --git a/src/pages/ToolCalibration.vue b/src/pages/ToolCalibration.vue
 new file mode 100644
-index 0000000..c121683
+index 0000000..0fe0d8e
 --- /dev/null
 +++ b/src/pages/ToolCalibration.vue
-@@ -0,0 +1,20 @@
+@@ -0,0 +1,30 @@
 +<template>
 +    <v-row>
-+        <v-col cols="12" lg="8"><tool-calibration-panel /></v-col>
-+        <v-col v-if="!verificationPending" cols="12" lg="4"><toolhead-control-panel /></v-col>
++        <v-col v-if="mode === 'idex'" cols="12"><idex-calibration-panel /></v-col>
++        <template v-else-if="mode === 'toolchanger'">
++            <v-col cols="12" lg="8"><tool-calibration-panel /></v-col>
++            <v-col v-if="!verificationPending" cols="12" lg="4"><toolhead-control-panel /></v-col>
++        </template>
++        <v-col v-else cols="12"><v-alert type="info" outlined>{{ $t('Panels.ToolCalibrationPanel.NotReady') }}</v-alert></v-col>
 +    </v-row>
 +</template>
 +
 +<script lang="ts">
 +import { Component, Mixins } from 'vue-property-decorator'
 +import BaseMixin from '@/components/mixins/base'
++import { calibrationMode } from '@/plugins/axiscopeIdex'
++import IdexCalibrationPanel from '@/components/panels/IdexCalibrationPanel.vue'
 +import ToolCalibrationPanel from '@/components/panels/ToolCalibrationPanel.vue'
 +import ToolheadControlPanel from '@/components/panels/ToolheadControlPanel.vue'
 +
-+@Component({ components: { ToolCalibrationPanel, ToolheadControlPanel } })
++@Component({ components: { IdexCalibrationPanel, ToolCalibrationPanel, ToolheadControlPanel } })
 +export default class ToolCalibration extends Mixins(BaseMixin) {
++    get mode() {
++        return calibrationMode(this.$store.state.printer.configfile?.settings)
++    }
++
 +    get verificationPending(): boolean {
 +        return ['probing', 'awaiting_confirmation', 'measured'].includes(this.$store.state.printer.axiscope?.xy_state)
 +    }
@@ -1500,8 +1985,72 @@ index 0000000..d57403a
 +        cameraReady,
 +    }
 +}
+diff --git a/src/plugins/axiscopeIdex.ts b/src/plugins/axiscopeIdex.ts
+new file mode 100644
+index 0000000..1ea3903
+--- /dev/null
++++ b/src/plugins/axiscopeIdex.ts
+@@ -0,0 +1,58 @@
++// Both the router and the page must agree before mounting any motion controls.
++export function calibrationMode(settings?: object | null) {
++    if (!settings) return null
++    const idex = 'axiscope_idex' in settings
++    const toolchanger = 'axiscope' in settings
++    if (idex === toolchanger) return null
++    return idex ? 'idex' : 'toolchanger'
++}
++
++export interface IdexStatus {
++    phase: 'idle' | 'test' | 'xy0' | 'z0' | 'xy1' | 'z1' | 'review'
++    tool: number
++    clearance: number | null
++    test: number
++    pressed: boolean | null
++    camera: number[][]
++    contacts: number[][]
++    result: number[] | null
++    current: number[]
++    max_travel: number
++}
++
++export interface IdexContext {
++    enabled: boolean
++    cameraReady: boolean
++    homed: boolean
++    position: number[]
++}
++
++export function idexControls(a: IdexStatus | undefined, ctx: IdexContext) {
++    const t = a?.tool
++    const phase = a?.phase
++    const z = ctx.position[2]
++    const valid = !!a && ctx.enabled && ctx.homed && (t === 0 || t === 1) && Number.isFinite(z)
++    const active = valid && phase !== 'idle' && phase !== 'test' && typeof a?.clearance === 'number'
++    const clear = active && z >= (a?.clearance ?? Infinity) - 0.001
++    const expected = phase === 'xy0' || phase === 'z0' ? 0 : phase === 'xy1' || phase === 'z1' ? 1 : null
++    const matches = expected !== null && t === expected
++    const usable = active && matches && ctx.cameraReady
++    return {
++        expected,
++        clear,
++        begin: valid && phase === 'idle' && t === 0 && z > 0 && ctx.cameraReady,
++        test: valid && phase === 'test',
++        jog: active,
++        raise: active && !clear,
++        select: clear && (phase === 'xy1' || phase === 'review'),
++        capture: usable && (phase === 'xy0' || phase === 'xy1'),
++        probe: usable && !clear && (phase === 'z0' || phase === 'z1'),
++        save: clear && phase === 'review' && t === 0 && a?.result?.length === 3 && a.result.every(Number.isFinite),
++    }
++}
++
++export function idexJog(axis: string, direction: number, step: number): string {
++    if (!['X', 'Y', 'Z'].includes(axis) || ![1, -1].includes(direction) || ![0.01, 0.05, 0.1, 1, 10].includes(step))
++        return ''
++    return 'AXISCOPE_IDEX ACTION=JOG AXIS=' + axis + ' D=' + direction * step
++}
 diff --git a/src/routes/index.ts b/src/routes/index.ts
-index 94117ff..c6f86b4 100644
+index 94117ff..5f787e2 100644
 --- a/src/routes/index.ts
 +++ b/src/routes/index.ts
 @@ -18,6 +18,7 @@ import {
@@ -1524,7 +2073,7 @@ index 94117ff..c6f86b4 100644
 +        component: () => import('../pages/ToolCalibration.vue'),
 +        alwaysShow: false,
 +        showInNavi: true,
-+        klipperComponent: 'axiscope',
++        klipperIsConnected: true,
 +        position: 35,
 +    },
      {
@@ -1790,5 +2339,94 @@ index 0000000..5a82fdc
 +            page: 'toolcalibration-reference',
 +            value: 'Another camera',
 +        })
++    })
++})
+diff --git a/tests/axiscopeIdex.spec.ts b/tests/axiscopeIdex.spec.ts
+new file mode 100644
+index 0000000..2de43cf
+--- /dev/null
++++ b/tests/axiscopeIdex.spec.ts
+@@ -0,0 +1,83 @@
++import { describe, expect, it, vi } from 'vitest'
++import { calibrationMode, idexControls, idexJog, IdexStatus } from '../src/plugins/axiscopeIdex'
++import IdexCalibrationPanel from '../src/components/panels/IdexCalibrationPanel.vue'
++
++const initial: IdexStatus = {
++    phase: 'idle', tool: 0, clearance: null, test: 0, pressed: null,
++    camera: [], contacts: [], result: null, current: [0, 0, 0], max_travel: 0.8,
++}
++const ready = { enabled: true, homed: true, cameraReady: true, position: [100, 100, 60] }
++const atCamera = { ...ready, position: [100, 100, 40] }
++
++describe('FFCP2 native calibration', () => {
++    it('keeps the toolchanger, IDEX and unavailable states separate', () => {
++        expect(calibrationMode({ axiscope: {} })).toBe('toolchanger')
++        expect(calibrationMode({ dual_carriage: {}, axiscope_idex: {} })).toBe('idex')
++        expect(calibrationMode({ dual_carriage: {} })).toBeNull()
++        expect(calibrationMode({ axiscope_idex: {}, axiscope: {} })).toBeNull()
++        expect(calibrationMode(undefined)).toBeNull()
++    })
++
++    it('locks down disconnected, busy, unhomed, wrong-carriage and missing-camera sessions', () => {
++        expect(idexControls(initial, ready).begin).toBe(true)
++        expect(idexControls(undefined, ready).begin).toBe(false)
++        for (const change of [{ enabled: false }, { homed: false }, { cameraReady: false }]) {
++            expect(idexControls(initial, { ...ready, ...change }).begin).toBe(false)
++            expect(idexControls({ ...initial, phase: 'z0', clearance: 60 }, { ...atCamera, ...change }).probe).toBe(false)
++        }
++        for (const tool of [-1, 1]) expect(idexControls({ ...initial, tool }, ready).begin).toBe(false)
++        expect(idexControls({ ...initial, phase: 'test', clearance: 60 }, ready).jog).toBe(false)
++    })
++
++    it('requires clearance for tool changes and saving, and the correct nozzle for each measurement', () => {
++        const pending: IdexStatus = { ...initial, phase: 'xy1', clearance: 60 }
++        expect(idexControls(pending, atCamera).select).toBe(false)
++        expect(idexControls(pending, atCamera).raise).toBe(true)
++        expect(idexControls(pending, ready).select).toBe(true)
++        expect(idexControls(pending, ready).capture).toBe(false)
++        expect(idexControls({ ...pending, tool: 1 }, atCamera).capture).toBe(true)
++        const probe: IdexStatus = { ...pending, phase: 'z1', tool: 1 }
++        expect(idexControls(probe, atCamera).probe).toBe(true)
++        expect(idexControls(probe, ready).probe).toBe(false)
++        expect(idexControls({ ...probe, tool: 0 }, atCamera).probe).toBe(false)
++        const review: IdexStatus = { ...pending, phase: 'review', result: [0.12, -0.05, 0.03] }
++        expect(idexControls(review, ready).save).toBe(true)
++        expect(idexControls(review, atCamera).save).toBe(false)
++        expect(idexControls({ ...review, tool: 1 }, ready).save).toBe(false)
++        expect(idexControls({ ...review, result: null }, ready).save).toBe(false)
++    })
++
++    it('only generates supported IDEX jog scripts', () => {
++        expect(idexJog('X', -1, 0.05)).toBe('AXISCOPE_IDEX ACTION=JOG AXIS=X D=-0.05')
++        expect(idexJog('Z', 1, 1)).toBe('AXISCOPE_IDEX ACTION=JOG AXIS=Z D=1')
++        expect(idexJog('E', 1, 1)).toBe('')
++        expect(idexJog('Y', 1, 100)).toBe('')
++    })
++
++    const methods = (IdexCalibrationPanel as unknown as {
++        options: { methods: Record<string, (...args: any[]) => any> }
++    }).options.methods
++    const context = () => ({
++        request: 0, loaded: false, klipperReadyForGui: true,
++        $socket: { emitAndWait: vi.fn().mockResolvedValue({ status: { axiscope_idex: initial, toolhead: {} } }) },
++        $store: { dispatch: vi.fn() },
++    })
++
++    it('restores IDEX over the Moonraker connection without sending G-code', async () => {
++        const page = context()
++        await methods.refresh.call(page)
++        expect(page.$socket.emitAndWait).toHaveBeenCalledExactlyOnceWith('printer.objects.query', {
++            objects: { axiscope_idex: null, toolhead: null },
++        })
++        expect(page.loaded).toBe(true)
++    })
++
++    it('ignores a stale response from a previous connection', async () => {
++        const page = context()
++        const pending = methods.refresh.call(page)
++        methods.onReady.call(page, false)
++        await pending
++        expect(page.loaded).toBe(false)
++        expect(page.$store.dispatch).not.toHaveBeenCalled()
 +    })
 +})
