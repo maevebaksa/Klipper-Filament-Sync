@@ -1,4 +1,4 @@
-# Klipper Filament Sync — unified 2.0.5
+# Klipper Filament Sync — unified 2.0.6
 
 One filament-metadata integration for standard Klipper and RatOS. It adds the
 filament controls to Mainsail and, when installed, KlipperScreen; synchronizes
@@ -17,9 +17,9 @@ Run as the normal printer user while the printer is idle:
 
 ```bash
 cd ~ && \
-curl -fL 'https://github.com/maevebaksa/Klipper-Filament-Sync/releases/download/v2.20.0%2Bfs.2.0.5/filament-sync-unified-2.0.5.tar.gz' -o filament-sync-unified-2.0.5.tar.gz && \
-tar -xzf filament-sync-unified-2.0.5.tar.gz && \
-bash filament-sync-unified-2.0.5/install.sh --with-updates
+curl -fL 'https://github.com/maevebaksa/Klipper-Filament-Sync/releases/download/v2.20.0%2Bfs.2.0.6/filament-sync-unified-2.0.6.tar.gz' -o filament-sync-unified-2.0.6.tar.gz && \
+tar -xzf filament-sync-unified-2.0.6.tar.gz && \
+bash filament-sync-unified-2.0.6/install.sh --with-updates
 ```
 
 Run `RESTART` in Mainsail, then hard-refresh the browser. Verify with:
@@ -96,7 +96,7 @@ configured. With neither backend the entry stays hidden.
 
 1. Install the [FFCP2 Axiscope backend](https://github.com/maevebaksa/Axiscope/blob/main/INSTALL-FFCP2.md)
    and restart Klipper. Use `[axiscope_idex]` only. The installer can migrate the
-   old CXC switch monitor. Existing users of that backend can update Mainsail alone.
+   old CXC switch monitor. Update both projects for automatic travel.
 2. Add the CXC V2 as an enabled webcam in Mainsail using a relative MJPEG
    stream path such as `/webcam2/?action=stream` if that is its Crowsnest route.
    Use the normal Mainsail page locally or through OctoEverywhere. The integrated
@@ -105,11 +105,17 @@ configured. With neither backend the entry stays hidden.
 3. Home with the CXC off the bed. Select T0 and raise Z in the dashboard.
    Secure the CXC where both nozzles can reach it. Verify travel and parking
    clearance before recording Z. Open **Tool calibration** and select the camera.
-4. Read the switch released, pressed by hand and released again. Clear your
+4. For automatic travel, configure all seven coordinates in cxc.cfg as described
+   in the backend guide. Use **Use configured positions** and test the switch
+   open, pressed and open. With hands clear, move T0 to the camera. Fine center
+   each nozzle and capture T0 then T1. Confirming the second capture runs both
+   Z measurements and returns to T0. With `auto_save: True` this also saves
+   valid XYZ offsets and restarts Klipper. Remove the CXC before rehoming.
+5. Without configured positions, continue manually. Read the switch released, pressed by hand and released again. Clear your
    hands before motion. Use the crosshair to center each nozzle manually.
    Jog moves do not stop on contact. Raise to clearance before travel, approach
    the switch with a small visible gap and confirm the two Z taps per tool.
-5. Raise to clearance, select T0 and verify T1's proposed XYZ corrections.
+6. Raise to clearance, select T0 and verify T1's proposed XYZ corrections.
    Saving restarts Klipper. Remove the CXC before rehoming. Refresh or reconnect
    only reads the active session. Discard to change cameras during calibration.
 

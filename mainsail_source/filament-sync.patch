@@ -372,10 +372,10 @@ index 0000000..04c645b
 +}
 diff --git a/src/components/panels/IdexCalibrationPanel.vue b/src/components/panels/IdexCalibrationPanel.vue
 new file mode 100644
-index 0000000..5084e79
+index 0000000..9cf9ac9
 --- /dev/null
 +++ b/src/components/panels/IdexCalibrationPanel.vue
-@@ -0,0 +1,398 @@
+@@ -0,0 +1,433 @@
 +<template>
 +    <panel :icon="mdiAdjust" :title="label('Title')" :collapsible="false" card-class="idex-calibration">
 +        <v-card-text>
@@ -425,19 +425,28 @@ index 0000000..5084e79
 +                <v-col cols="12" md="5">
 +                    <div class="text-subtitle-1 font-weight-bold mb-1">{{ stage }}</div>
 +                    <p>{{ guide }}</p>
++                    <div v-if="stations && (phase === 'idle' || automatic)" class="mb-3">
++                        <div>{{ label('StationCamera') }} · {{ xyz(stations.camera) }}</div>
++                        <div>{{ label('StationSwitch') }} · {{ xyz(stations.switch) }}</div>
++                        <div>{{ label('Clearance', { z: format(stations.safe_z) }) }}</div>
++                        <strong>{{ label(stations.auto_save ? 'AutoSave' : 'ReviewSave') }}</strong>
++                    </div>
 +                    <v-btn v-if="phase === 'idle'" block color="primary" :disabled="!controls.begin" @click="begin">
-+                        {{ label('Begin') }}
++                        {{ label(stations ? 'BeginAuto' : 'Begin') }}
 +                    </v-btn>
 +                    <v-btn v-else-if="phase === 'test'" block color="primary" :disabled="!controls.test" @click="send('CXC_STATUS')">
 +                        {{ label('Read') }} · {{ test + 1 }}/3
++                    </v-btn>
++                    <v-btn v-else-if="phase === 'ready'" block color="primary" :disabled="!controls.moveCamera" @click="moveCamera">
++                        {{ label('MoveCamera') }}
 +                    </v-btn>
 +                    <v-btn v-else-if="phase === 'review'" block color="primary" :disabled="!controls.save" @click="save">
 +                        {{ label('Save') }}
 +                    </v-btn>
 +                    <v-btn v-else-if="phase === 'xy0' || phase === 'xy1'" block color="primary" :disabled="!controls.capture" @click="capture">
-+                        {{ label('Capture', { tool: controls.expected }) }}
++                        {{ label(automatic ? (tool === 0 ? 'NextCamera' : 'RunZ') : 'Capture', { tool: controls.expected }) }}
 +                    </v-btn>
-+                    <v-btn v-else-if="phase === 'z0' || phase === 'z1'" block color="primary" :disabled="!controls.probe" @click="probe">
++                    <v-btn v-else-if="!automatic && (phase === 'z0' || phase === 'z1')" block color="primary" :disabled="!controls.probe" @click="probe">
 +                        {{ label('Probe', { tool: controls.expected }) }}
 +                    </v-btn>
 +                    <div class="d-flex align-center my-2">
@@ -464,7 +473,7 @@ index 0000000..5084e79
 +                        <v-btn block outlined class="mb-2" :disabled="!controls.raise" @click="send('AXISCOPE_IDEX ACTION=RAISE')">
 +                            {{ label('Raise') }}
 +                        </v-btn>
-+                        <div class="d-flex">
++                        <div v-if="!automatic" class="d-flex">
 +                            <v-btn
 +                                v-for="(name, index) in tools"
 +                                :key="name"
@@ -600,7 +609,21 @@ index 0000000..5084e79
 +        return cam && { ...cam, extra_data: { ...cam.extra_data, nozzleCrosshair: false } }
 +    }
 +
++    get stations() {
++        return this.status?.stations
++    }
++
++    get automatic() {
++        return !!this.status?.automatic
++    }
++
 +    get stage() {
++        if (this.automatic || (this.phase === 'idle' && this.stations)) {
++            const order = ['idle', 'test', 'ready', 'xy0', 'xy1', 'z0', 'z1', 'review']
++            const count = this.stations?.auto_save && this.phase !== 'review' ? 7 : 8
++            return (order.indexOf(this.phase ?? '') + 1) + '/' + count + ' · ' +
++                this.label(this.phase === 'idle' ? 'BeginAuto' : 'Stages.' + this.phase)
++        }
 +        const stages = ['idle', 'test', 'xy0', 'z0', 'xy1', 'z1', 'review']
 +        if (!this.phase || !stages.includes(this.phase)) return this.label('Title')
 +        return (stages.indexOf(this.phase) + 1) + '/7 · ' + this.label('Stages.' + this.phase)
@@ -619,7 +642,10 @@ index 0000000..5084e79
 +        if (!this.homed) return this.label('Home')
 +        if (!this.isIndependent) return this.label('Independent')
 +        if (!this.camera && this.active) return this.label('LostCamera')
-+        if (this.phase === 'idle') return this.label('Start')
++        if (this.phase === 'idle') return this.label(this.stations ? 'AutoStart' : 'Start')
++        if (this.automatic && this.phase === 'ready') return this.label('Ready')
++        if (this.automatic && (this.phase === 'z0' || this.phase === 'z1')) return this.label('Probing')
++        if (this.automatic && (this.phase === 'xy0' || this.phase === 'xy1')) return this.label('Align')
 +        if (this.phase === 'test') return this.label(['Released', 'Held', 'ReleaseAgain'][this.test])
 +        if (this.phase === 'review') return this.label('Review')
 +        if (this.tool !== this.controls.expected) return this.label('Change', { tool: this.controls.expected })
@@ -698,14 +724,22 @@ index 0000000..5084e79
 +    }
 +
 +    begin() {
-+        if (!this.controls.begin || !window.confirm(this.label('ConfirmClearance'))) return
++        if (!this.controls.begin || !window.confirm(this.label(this.stations ? 'ConfirmStations' : 'ConfirmClearance'))) return
 +        const name = this.cameraName
 +        this.cameraName = name
-+        void this.send('AXISCOPE_IDEX ACTION=BEGIN CLEAR=1')
++        void this.send('AXISCOPE_IDEX ACTION=BEGIN CLEAR=1' + (this.stations ? ' AUTO=1' : ''))
++    }
++
++    moveCamera() {
++        if (this.controls.moveCamera && window.confirm(this.label('ConfirmMove')))
++            void this.send('AXISCOPE_IDEX ACTION=CAMERA')
 +    }
 +
 +    capture() {
-+        if (this.controls.capture) void this.send('AXISCOPE_IDEX ACTION=CAPTURE')
++        if (!this.controls.capture) return
++        if (!this.automatic) return void this.send('AXISCOPE_IDEX ACTION=CAPTURE')
++        const prompt = this.tool === 0 ? 'ConfirmNext' : this.stations?.auto_save ? 'ConfirmRunSave' : 'ConfirmRun'
++        if (window.confirm(this.label(prompt))) void this.send('AXISCOPE_IDEX ACTION=ALIGN T=' + this.tool)
 +    }
 +
 +    probe() {
@@ -721,6 +755,7 @@ index 0000000..5084e79
 +    jogScript(button: string): string {
 +        const d = button.endsWith('+') ? 1 : -1
 +        if (!this.controls.jog || !this.jogButtons.includes(button)) return ''
++        if (this.automatic && (button[0] === 'Z' || this.step > 1 || this.controls.clear)) return ''
 +        if (this.step > 1 && button[0] !== 'Z' && !this.controls.clear) return ''
 +        if (this.step > 1 && button === 'Z−' && this.position[2] - this.step < (this.clearance ?? Infinity)) return ''
 +        return idexJog(button[0], d, this.step)
@@ -1652,10 +1687,10 @@ index 708ccfb..ef429a1 100644
  
      get radialSegments(): RadialSegment[] {
 diff --git a/src/locales/en.json b/src/locales/en.json
-index 0a6b3da..96ef120 100644
+index 0a6b3da..2c3a84d 100644
 --- a/src/locales/en.json
 +++ b/src/locales/en.json
-@@ -1061,6 +1061,114 @@
+@@ -1061,6 +1061,132 @@
              "TempTooLow": "Temperature too low for {name}! (min: {min})",
              "TurnHeaterOff": "Turn Heater Off"
          },
@@ -1678,8 +1713,12 @@ index 0a6b3da..96ef120 100644
 +            "HeightError": "Z {z} mm exceeds safe_z {safe} mm. Set safe_z at or above the camera height and verify clearance along the entire travel path, then restart Klipper.",
 +            "HomeFirst": "Home XYZ and perform your normal gantry leveling before calibration.",
 +            "Idex": {
++                "Align": "Center the nozzle with small XY jogs at the configured camera Z. Capture starts the next move. To recover after raising Z, discard and start again.",
 +                "Approach": "Raise to clearance before travel. Center the nozzle over the switch. Lower to a small visible gap within {travel} mm of triggering. Keep hands clear.",
++                "AutoSave": "Auto-save and restart after Z",
++                "AutoStart": "Check the raw T0 positions from cxc.cfg. Home with the CXC removed. Raise Z to at least the configured clearance before mounting the CXC.",
 +                "Begin": "Record clearance",
++                "BeginAuto": "Use configured positions",
 +                "CameraRow": "T{tool} camera",
 +                "Capture": "Capture T{tool} XY",
 +                "Center": "Travel at clearance. Lower carefully, center T0 on the crosshair without touching the camera, then capture XY.",
@@ -1687,8 +1726,13 @@ index 0a6b3da..96ef120 100644
 +                "Clearance": "Clearance Z {z} mm",
 +                "ConfirmClearance": "Do both nozzles clear the CXC and cables across the full travel and parking paths at the current Z?",
 +                "ConfirmDiscard": "Discard unsaved measurements?",
++                "ConfirmMove": "Hands clear? Move T0 to the camera and lower to the configured camera Z?",
++                "ConfirmNext": "Capture T0 XY, lift, park T0 and move T1 to the camera?",
 +                "ConfirmProbe": "Is T{tool} centered over the switch? This starts two downward probes of up to {travel} mm each.",
++                "ConfirmRun": "Capture T1 XY, probe both nozzles twice and return to T0 for review?",
++                "ConfirmRunSave": "Capture T1 XY, probe both nozzles twice, return to T0 and automatically save valid offsets? Klipper will restart.",
 +                "ConfirmSave": "Save T1 offsets {xyz} mm and restart Klipper?",
++                "ConfirmStations": "Are both positions verified, the CXC secured and both parking paths clear at the configured safe Z?",
 +                "ConfirmTool": "Park the active carriage and select T{tool}?",
 +                "Current": "Current T1",
 +                "Held": "Hold down the switch by hand, then read it. Expect pressed.",
@@ -1700,21 +1744,28 @@ index 0a6b3da..96ef120 100644
 +                "LightOn": "Light on",
 +                "LostCamera": "The original camera is unavailable. Restore it or discard this session and start again.",
 +                "Missing": "No IDEX status received. Check the Axiscope FFCP2 installation and refresh.",
++                "MoveCamera": "Move T0 to camera",
++                "NextCamera": "Capture T0 and move T1",
 +                "Offsets": "Offsets and readings",
 +                "Open": "Last reading · Open",
 +                "Pressed": "Last reading · Pressed",
 +                "Probe": "Probe T{tool} twice",
++                "Probing": "Automatic Z probing in progress. Keep clear of both carriages.",
 +                "Proposed": "Proposed T1",
 +                "Raise": "Raise to clearance",
 +                "Read": "Read switch",
++                "Ready": "Switch test passed. Remove your hands and verify the camera height and travel path.",
 +                "ReleaseAgain": "Release the switch and read it again. Expect open. Keep hands clear before moving.",
 +                "Released": "Read the switch with nothing touching it. Expect open.",
 +                "Repeat": "Use the same camera and raw Z {z} mm as T0. Center T1 on the crosshair before capturing.",
 +                "Review": "Raise to clearance and select T0. Review the proposed T1 correction below. Saving restarts Klipper. Remove the CXC before homing again.",
++                "ReviewSave": "Review before saving",
 +                "Right": "T0 · Right",
++                "RunZ": "Capture T1 and probe both",
 +                "Save": "Save XYZ and restart",
 +                "Stages": {
 +                    "idle": "Set clearance",
++                    "ready": "Move to camera",
 +                    "review": "Review T1 offsets",
 +                    "test": "Test the switch",
 +                    "xy0": "T0 camera",
@@ -1723,6 +1774,8 @@ index 0a6b3da..96ef120 100644
 +                    "z1": "T1 switch"
 +                },
 +                "Start": "Select T0 and a live CXC camera. Raise Z using the dashboard. Secure the CXC where both nozzles can reach it and verify clearance across both parking paths.",
++                "StationCamera": "Camera",
++                "StationSwitch": "Switch · open height",
 +                "Step": "Jog step (mm)",
 +                "SwitchRow": "T{tool} switch",
 +                "Title": "Tool calibration · FFCP2 IDEX",
@@ -1770,7 +1823,7 @@ index 0a6b3da..96ef120 100644
          "ToolheadControlPanel": {
              "Absolute": "absolute",
              "ALL": "ALL",
-@@ -1117,6 +1225,7 @@
+@@ -1117,6 +1243,7 @@
          "Machine": "Machine",
          "Printers": "Printers",
          "Timelapse": "Timelapse",
@@ -1984,10 +2037,10 @@ index 0000000..d57403a
 +}
 diff --git a/src/plugins/axiscopeIdex.ts b/src/plugins/axiscopeIdex.ts
 new file mode 100644
-index 0000000..1ea3903
+index 0000000..26d4db1
 --- /dev/null
 +++ b/src/plugins/axiscopeIdex.ts
-@@ -0,0 +1,58 @@
+@@ -0,0 +1,64 @@
 +// Both the router and the page must agree before mounting any motion controls.
 +export function calibrationMode(settings?: object | null) {
 +    if (!settings) return null
@@ -1998,7 +2051,7 @@ index 0000000..1ea3903
 +}
 +
 +export interface IdexStatus {
-+    phase: 'idle' | 'test' | 'xy0' | 'z0' | 'xy1' | 'z1' | 'review'
++    phase: 'idle' | 'test' | 'ready' | 'xy0' | 'z0' | 'xy1' | 'z1' | 'review'
 +    tool: number
 +    clearance: number | null
 +    test: number
@@ -2008,6 +2061,8 @@ index 0000000..1ea3903
 +    result: number[] | null
 +    current: number[]
 +    max_travel: number
++    automatic?: boolean
++    stations?: { camera: number[]; switch: number[]; safe_z: number; auto_save: boolean } | null
 +}
 +
 +export interface IdexContext {
@@ -2027,16 +2082,20 @@ index 0000000..1ea3903
 +    const expected = phase === 'xy0' || phase === 'z0' ? 0 : phase === 'xy1' || phase === 'z1' ? 1 : null
 +    const matches = expected !== null && t === expected
 +    const usable = active && matches && ctx.cameraReady
++    const automatic = !!a?.automatic
++    const cameraPhase = phase === 'xy0' || phase === 'xy1'
++    const moving = automatic && (phase === 'z0' || phase === 'z1')
 +    return {
 +        expected,
++        moveCamera: valid && automatic && phase === 'ready' && t === 0 && ctx.cameraReady,
 +        clear,
 +        begin: valid && phase === 'idle' && t === 0 && z > 0 && ctx.cameraReady,
 +        test: valid && phase === 'test',
-+        jog: active,
-+        raise: active && !clear,
-+        select: clear && (phase === 'xy1' || phase === 'review'),
-+        capture: usable && (phase === 'xy0' || phase === 'xy1'),
-+        probe: usable && !clear && (phase === 'z0' || phase === 'z1'),
++        jog: active && (!automatic || (cameraPhase && matches)),
++        raise: active && !clear && !moving,
++        select: !automatic && clear && (phase === 'xy1' || phase === 'review'),
++        capture: usable && cameraPhase && (!automatic || !clear),
++        probe: !automatic && usable && !clear && (phase === 'z0' || phase === 'z1'),
 +        save: clear && phase === 'review' && t === 0 && a?.result?.length === 3 && a.result.every(Number.isFinite),
 +    }
 +}
@@ -2390,10 +2449,11 @@ index 0000000..371a5f3
 +})
 diff --git a/tests/axiscopeIdex.spec.ts b/tests/axiscopeIdex.spec.ts
 new file mode 100644
-index 0000000..c6bf083
+index 0000000..b541c4a
 --- /dev/null
 +++ b/tests/axiscopeIdex.spec.ts
-@@ -0,0 +1,83 @@
+@@ -0,0 +1,122 @@
++// @vitest-environment jsdom
 +import { describe, expect, it, vi } from 'vitest'
 +import { calibrationMode, idexControls, idexJog, IdexStatus } from '../src/plugins/axiscopeIdex'
 +import IdexCalibrationPanel from '../src/components/panels/IdexCalibrationPanel.vue'
@@ -2443,6 +2503,20 @@ index 0000000..c6bf083
 +        expect(idexControls({ ...review, result: null }, ready).save).toBe(false)
 +    })
 +
++    it('separates the switch test, camera move, captures and automatic Z', () => {
++        const session: IdexStatus = { ...initial, phase: 'ready', automatic: true, clearance: 60 }
++        expect(idexControls(session, ready).moveCamera).toBe(true)
++        expect(idexControls({ ...session, phase: 'test' }, ready).moveCamera).toBe(false)
++        expect(idexControls({ ...session, tool: 1 }, ready).moveCamera).toBe(false)
++        expect(idexControls(session, { ...ready, cameraReady: false }).moveCamera).toBe(false)
++        const left: IdexStatus = { ...session, phase: 'xy1', tool: 1 }
++        expect(idexControls(left, atCamera).capture).toBe(true)
++        expect(idexControls(left, ready).capture).toBe(false)
++        expect(idexControls(left, ready).select).toBe(false)
++        const probing = idexControls({ ...left, phase: 'z1' }, atCamera)
++        expect(probing.probe || probing.jog || probing.select || probing.capture).toBe(false)
++    })
++
 +    it('only generates supported IDEX jog scripts', () => {
 +        expect(idexJog('X', -1, 0.05)).toBe('AXISCOPE_IDEX ACTION=JOG AXIS=X D=-0.05')
 +        expect(idexJog('Z', 1, 1)).toBe('AXISCOPE_IDEX ACTION=JOG AXIS=Z D=1')
@@ -2457,6 +2531,30 @@ index 0000000..c6bf083
 +        request: 0, loaded: false, klipperReadyForGui: true,
 +        $socket: { request: vi.fn().mockResolvedValue({ status: { axiscope_idex: initial, toolhead: {} } }) },
 +        $store: { dispatch: vi.fn() },
++    })
++
++    it('sends one tool-specific alignment per confirmation and never drives Z from the browser', () => {
++        const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
++        try {
++            const page = {
++                automatic: true, tool: 0, stations: { auto_save: true }, label: (k: string) => k,
++                controls: { moveCamera: true, capture: true }, send: vi.fn(),
++            }
++            methods.moveCamera.call(page)
++            methods.capture.call(page)
++            page.tool = 1
++            methods.capture.call(page)
++            expect(confirm).toHaveBeenLastCalledWith('ConfirmRunSave')
++            confirm.mockReturnValue(false)
++            methods.capture.call(page)
++            expect(page.send.mock.calls).toEqual([
++                ['AXISCOPE_IDEX ACTION=CAMERA'],
++                ['AXISCOPE_IDEX ACTION=ALIGN T=0'],
++                ['AXISCOPE_IDEX ACTION=ALIGN T=1'],
++            ])
++        } finally {
++            confirm.mockRestore()
++        }
 +    })
 +
 +    it('restores IDEX over the Moonraker connection without sending G-code', async () => {

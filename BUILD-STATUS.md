@@ -1,7 +1,7 @@
-# Unified 2.0.5
+# Unified 2.0.6
 
-This release adds native Axiscope FFCP2 IDEX support to the existing Mainsail
-Tool calibration route. The original toolchanger panel is unchanged.
+This release adds configured FFCP2 camera and switch travel, XY before Z,
+and optional backend auto-save to the Mainsail Tool calibration route. The original toolchanger panel is unchanged.
 
 The release workflow applies the patch to a pinned upstream revision and runs
 installer tests, lint, frontend unit tests, TypeScript, production bundling and
